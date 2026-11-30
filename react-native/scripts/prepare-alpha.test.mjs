@@ -17,8 +17,6 @@ function fixture(t) {
   const bridgeManifest = { name: peer, version: '0.1.0' };
   const driverManifest = { name: `${peer}-ble-manager`, version: '0.2.0', peerDependencies: { [peer]: 'workspace:^' } };
   const files = {
-    '../gradle.properties': 'spotflowVersion=0.4.0\n',
-    [`${bridge}/android/build.gradle`]: 'def spotflowGatewayVersion = "0.4.0"\n',
     [`${bridge}/package.json`]: JSON.stringify(bridgeManifest),
     [`${driver}/package.json`]: JSON.stringify(driverManifest),
     'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
@@ -35,18 +33,12 @@ function fixture(t) {
   };
 }
 
-test('creates matching native and npm alpha versions and pins the bridge peer', (t) => {
+test('creates npm alpha versions and pins the bridge peer', (t) => {
   const f = fixture(t);
   const stableLock = f.read('pnpm-lock.yaml');
-  const stableNative = f.read('../gradle.properties').match(/^spotflowVersion=(.+)$/m)[1];
   const expectedBridge = `${f.json(`${bridge}/package.json`).version}-alpha.8.17.2`;
   const expectedDriver = `${f.json(`${driver}/package.json`).version}-alpha.8.17.2`;
-  const expectedNative = `${stableNative}-alpha.8.17.2`;
-  assert.deepEqual(prepareAlpha('8.17.2', f.root), {
-    nativeVersion: expectedNative, bridgeVersion: expectedBridge, driverVersion: expectedDriver,
-  });
-  assert.ok(f.read('../gradle.properties').includes(`spotflowVersion=${expectedNative}\n`));
-  assert.ok(f.read(`${bridge}/android/build.gradle`).includes(`spotflowGatewayVersion = "${expectedNative}"`));
+  assert.deepEqual(prepareAlpha('8.17.2', f.root), { bridgeVersion: expectedBridge, driverVersion: expectedDriver });
   assert.equal(f.json(`${bridge}/package.json`).version, expectedBridge);
   const packagedDriver = f.json(`${driver}/package.json`);
   assert.equal(packagedDriver.version, expectedDriver);
@@ -54,14 +46,11 @@ test('creates matching native and npm alpha versions and pins the bridge peer', 
   assert.equal(f.read('pnpm-lock.yaml'), stableLock);
 });
 
-test('rejects invalid suffixes and refuses to rewrite mismatched versions', (t) => {
+test('rejects invalid suffixes', (t) => {
   const f = fixture(t);
-  const native = f.read('../gradle.properties');
   assert.throws(() => prepareAlpha('8.latest.1', f.root), /Expected <pr-number>/);
   assert.throws(() => prepareAlpha('08.1.1', f.root), /Expected <pr-number>/);
-  writeFileSync(new URL(`${bridge}/android/build.gradle`, f.root), 'def spotflowGatewayVersion = "99.0.0"\n');
-  assert.throws(() => prepareAlpha('8.1.1', f.root), /must match and be stable/);
-  assert.equal(f.read('../gradle.properties'), native);
+  assert.equal(f.json(`${bridge}/package.json`).version, '0.1.0');
 });
 
 test('rejects a driver manifest without a bridge peer', (t) => {

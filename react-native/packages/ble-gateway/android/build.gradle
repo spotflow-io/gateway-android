@@ -8,10 +8,6 @@ def safeExtGet(prop, fallback) {
     rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
 
-// The Spotflow gateway AAR this module wraps. `pnpm bundle-android` copies it, with its POM, into
-// android/maven; the version must match spotflowVersion in the gateway's gradle.properties.
-def spotflowGatewayVersion = "0.4.1"
-
 android {
     namespace "io.spotflow.reactnative"
     compileSdk safeExtGet("compileSdkVersion", 35)
@@ -19,6 +15,16 @@ android {
     defaultConfig {
         // The gateway's minimum. A host app on a lower minSdk fails the manifest merge: raise it to 26.
         minSdk 26
+        consumerProguardFiles "gateway/consumer-rules.pro"
+    }
+
+    // The gateway is compiled from source as part of this module, not added as an AAR, so the app
+    // resolves its dependencies from its usual repositories and needs no Maven repository for it.
+    // `pnpm bundle-android` copies the sources, ProGuard rules and dependency list into gateway/.
+    sourceSets {
+        main {
+            java.srcDirs += "gateway/java"
+        }
     }
 
     compileOptions {
@@ -37,17 +43,6 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
     }
 }
 
-// The app resolves this module's dependencies with its own repositories, so the bundled gateway is
-// offered to every project of the build, for the io.spotflow group only.
-def bundledRepository = file("maven")
-rootProject.allprojects { p ->
-    p.repositories.maven {
-        name = "spotflowBundled"
-        url = bundledRepository
-        content { includeGroup("io.spotflow") }
-    }
-}
-
 repositories {
     google()
     mavenCentral()
@@ -55,11 +50,13 @@ repositories {
 
 dependencies {
     implementation "com.facebook.react:react-android"
-    implementation "io.spotflow:spotflow-ble-gateway:$spotflowGatewayVersion"
 
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0"
 }
+
+// The gateway's own dependencies, as its published POM declares them.
+apply from: "gateway/dependencies.gradle"
 
 react {
     jsRootDir = file("../src/")

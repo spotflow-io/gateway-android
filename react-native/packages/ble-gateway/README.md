@@ -4,9 +4,9 @@ Relays Spotflow BLE devices to the Spotflow cloud from a React Native app that a
 connections, such as SimpleLink Connect. Android only.
 
 The Spotflow protocol, MQTT, store-and-forward buffering and OTA run in the native Kotlin gateway
-(`io.spotflow:spotflow-ble-gateway`, bundled). The app keeps scanning, connecting, pairing, MTU
-negotiation and reconnecting; a small JS driver performs the gateway's GATT operations through the app's
-BLE library. For `react-native-ble-manager`, use
+(`io.spotflow:spotflow-ble-gateway`, compiled from the sources this package ships). The app keeps
+scanning, connecting, pairing, MTU negotiation and reconnecting; a small JS driver performs the
+gateway's GATT operations through the app's BLE library. For `react-native-ble-manager`, use
 [`@spotflow/react-native-ble-gateway-ble-manager`](../ble-gateway-ble-manager).
 
 ## Requirements
@@ -41,13 +41,13 @@ android {
 ```
 
 Apps generated with `expo prebuild` set the same values with `expo-build-properties`
-(`android.minSdkVersion`, `android.packagingOptions`). The module adds its bundled Maven repository to
-the build itself, except in builds that configure projects on demand, as Expo's do: there the app
-registers it in `android/build.gradle`, as the
-[driver's SimpleLink Connect steps](../ble-gateway-ble-manager#simplelink-connect) show. The module needs no permissions beyond the app's BLE permissions, `INTERNET` and
+(`android.minSdkVersion`, `android.packagingOptions`). The gateway's dependencies come from Maven Central
+and Google, which React Native apps already use, so the app adds no Maven repository. Don't also add
+`io.spotflow:spotflow-ble-gateway` to the app: the module already contains it, and the classes would
+clash. The module needs no permissions beyond the app's BLE permissions, `INTERNET` and
 `ACCESS_NETWORK_STATE` (the last two come with it). It leaves the app's manifest — and what other
-libraries declare in theirs — alone; it only removes the gateway's foreground service, which it never
-starts.
+libraries declare in theirs — alone, and doesn't declare the gateway's foreground service, which it
+never starts.
 
 ## Usage
 

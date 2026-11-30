@@ -1,86 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 
-### Added
-
-- **`GattBridge(delegate)`**: register `bridge.callback` with `connectGatt` and pass the app's own
-  `BluetoothGattCallback` as the delegate; it receives every event (connection, service discovery, MTU,
-  the results of its own operations) once the bridge has seen it. Before, an app that registered the
-  bridge's callback directly never learned when to attach.
-- **`DeviceError.gattStatus`** — the Bluetooth stack's status for a failed operation — and
-  **`DeviceError.Kind.PAIRING_REQUIRED`** for a device that needs an encrypted link the phone doesn't
-  have. Such failures were `BLUETOOTH`, so an app that wanted to ask the user to pair had to parse the
-  message. Both reach React Native too.
-- React Native: the **`GatewayErrorCode`** type lists every `code` the gateway's functions reject with,
-  and when. A failed `readDeviceId()` read keeps its `code` (`E_BLE`) on the `BleLinkError`.
-- React Native: **`BleManagerDriver.dispose()`** stops a driver the app built itself; its links end as if
-  disconnected, and the BLE connections stay up.
+The Android library is unchanged. Both npm packages are `0.1.1`.
 
 ### Changed
 
-- **The library's manifest declares only `INTERNET` and `ACCESS_NETWORK_STATE`** (and the managed
-  service). Apps running a `ManagedGateway` declare the BLE and location permissions, and apps using
-  `SpotflowGatewayService` the foreground-service and notification ones, in their own manifest; see
-  "Permissions and manifest" in the README. Merged in from the library, they capped the app's location
-  permission at API 30 and marked its scans `neverForLocation`, and the React Native bridge had to remove
-  them with `tools:node="remove"` — which also strips them from other libraries' manifests, e.g.
-  `react-native-ble-manager`'s. The bridge now removes only the gateway's own service.
-- **Reported types are plain classes**, not data classes: `GatewayReport`, `DeviceReport`,
-  `BufferUsage`, `FirmwareTransfer`, `DeviceError`, `AttachmentEnd`, `AttachmentState.Ready`/`Ended`
-  and `ScanStatus` compare by value as before, but can't be destructured (`val (a, b) = report`), so
-  fields can be added later without breaking apps. Read the properties by name.
-- **`DeviceReport.cloudError` reports `AUTH_REJECTED`** while uploads of a device's backlog are paused
-  on a rejected key. It used to stay empty, so a background upload that kept failing was invisible.
-- **A diagnostics report keeps at most 64 devices that are no longer attached** (those whose attachments
-  ended last), so a host attaching ever new peripherals doesn't grow it without bound. `detach()` drops
-  the device's row, as before.
-- `GattProfile`'s UUIDs are static fields for Java (`GattProfile.SERVICE`, was `getSERVICE()`).
-- `ManagedGateway.startScanning()` is no longer annotated `@RequiresPermission(BLUETOOTH_SCAN,
-  BLUETOOTH_CONNECT)`. Those permissions exist only from Android 12, so for an app supporting older
-  versions lint demanded a check that always fails there (Android 11 and older need location instead).
-  Its documentation lists what each version needs. It never threw for a missing permission: discovery
-  reports it as `ScanState.RETRYING` and starts once the permission is granted.
-- The library is documented as Kotlin-first: its extension points are suspending functions.
-- React Native: **`isSupported()` is removed.** It returned false both off Android and on Android when
-  the native module was missing from the build, so a forgotten rebuild silently turned the gateway off.
-  Check `Platform.OS === 'android'` (and, in an app that builds with and without the module, its own
-  build flag) before using the gateway. `createGateway()` and `readDeviceId()` now reject — never throw —
-  with `code` `E_UNSUPPORTED_PLATFORM` off Android, or `E_NOT_LINKED` when the module is missing.
-- React Native: a gateway handle acts on the gateway it was created for only. After that one is shut
-  down or replaced by `createGateway()` with other options (also from another React context), its
-  `attach()` and `diagnosticsSnapshot()` reject and its `shutdown()` does nothing; it used to act on
-  whatever gateway was current.
-- React Native: `createGateway()` returns the same handle for as long as its gateway runs, so
-  `RelaySession.start()` accepts the handles of separate `createGateway()` calls; it rejected them as
-  different gateways.
-- React Native: the type declarations keep the constructors of `SpotflowGateway`, `Attachment` and
-  `BleManagerLink`, so a `new SpotflowGateway()` without arguments no longer type-checks and then fails
-  at runtime. Apps don't construct them. `BleManagerLink.markDisconnected()` is no longer public.
-- The `BleLink` contract says what the gateway does: it waits for one call at a time, but may issue the
-  next while one it stopped waiting for still runs, so adapters queue calls per connection.
+- React Native: **the bridge compiles the gateway from source** instead of bundling its AAR in a local
+  Maven repository. The gateway's dependencies resolve from Maven Central and Google, so apps no longer
+  register a Maven repository for it; remove the `spotflowVendored` repository from `android/build.gradle`
+  if you added it. Builds that configure projects on demand, as Expo's do, couldn't resolve the AAR
+  without it.
+
+## 0.4.1
+
+The first published 0.4 release, with the changes of 0.4.0 below: 0.4.0 was tagged, but its release
+failed before publishing anything. The npm packages start at `0.1.0`.
 
 ### Fixed
 
 - The AAR and npm releases no longer depend on signing the optional demo APK.
-- **Desired configuration could be acknowledged to the broker without reaching the device.** After three
-  failed writes — timeouts, or the link dropping mid-write — it was dropped and acknowledged. Failed
-  writes are now retried, and after three in a row the configuration waits, unacknowledged, for the
-  device's next session.
-- Desired configuration and OTA commands the broker resends after an MQTT reconnect are matched to the
-  queued messages in order, so each is written once. Before, only a resend of the last queued message
-  was recognized: with two queued, both were written twice, the older one last for a moment.
-- A gateway restarted in place (`SpotflowGatewayService.restart`, React Native reconfiguring) could lose
-  its OTA artifact files to the gateway it replaced, which deletes its own while shutting down; each
-  gateway now keeps them in a directory of its own.
-- `GattBridge` reports an operation Android refuses to issue (or a missing characteristic) as a
-  `BleLinkException`, as `BleLink` requires, rather than an `IllegalStateException`.
-- React Native: an app calling `BleManager.disconnect()` while the gateway had an operation running could
-  end the attachment `FAILED` instead of `DISCONNECTED`, and a write whose queue fence it interrupted
-  reported success. The `react-native-ble-manager` driver now treats that failure as the disconnect.
-- React Native: an `Attachment.onStateChange` listener that threw kept the later listeners from the state,
-  and `ended` from ever resolving, which also left a `RelaySession` stuck. Its error is now reported on its
-  own.
 
 ## 0.4.0
 
@@ -95,7 +34,6 @@ the app attaches, and does not scan. Scanning, connecting and reconnecting moved
   `CloudEndpoint`, for a non-production broker), the RAM and flash buffer sizes, and OTA. Both gateways
   take it as their last argument; settings added later become options, not new arguments. Build it with
   `GatewayOptions { … }` in Kotlin or `GatewayOptions.Builder` in Java.
-
 - **`SpotflowGateway.attach(link: BleLink)`** relays a device over a BLE connection the app owns through
   any BLE library, not only a `BluetoothGatt` (see "Attaching a link" in the README). The app implements
   `BleLink` (reads, writes without response, notifications, the disconnect); the gateway keeps the
@@ -106,8 +44,14 @@ the app attaches, and does not scan. Scanning, connecting and reconnecting moved
   — as a layer on top of the core relay. It filters on the ID before starting a relay and uses that
   same ID to relay. `ManagedGateway` exposes status and `attach(link)` directly, without exposing its
   core gateway. Host-owned links are selected by the app.
-- **`GattBridge`** adapts a host-owned, ready `BluetoothGatt` to a `BleLink`. Both native and custom
-  links go through `SpotflowGateway.attach`.
+- **`GattBridge(delegate)`** adapts a host-owned, ready `BluetoothGatt` to a `BleLink`. Register
+  `bridge.callback` with `connectGatt` and pass the app's own `BluetoothGattCallback` as the delegate; it
+  receives every event (connection, service discovery, MTU, the results of its own operations) once the
+  bridge has seen it. Both native and custom links go through `SpotflowGateway.attach`.
+- **`DeviceError.gattStatus`** — the Bluetooth stack's status for a failed operation — and
+  **`DeviceError.Kind.PAIRING_REQUIRED`** for a device that needs an encrypted link the phone doesn't
+  have. Such failures were `BLUETOOTH`, so an app that wanted to ask the user to pair had to parse the
+  message.
 - **React Native packages** in `react-native/`: `@spotflow/react-native-ble-gateway` runs the gateway as
   a TurboModule (Android, React Native 0.81+) whose links a JS driver serves, and
   `@spotflow/react-native-ble-gateway-ble-manager` is the driver for `react-native-ble-manager` 12.6.1+,
@@ -125,7 +69,20 @@ the app attaches, and does not scan. Scanning, connecting and reconnecting moved
   physical BLE and MQTT connections. `awaitEnd()` returns the same terminal result.
 - Both gateways expose `diagnosticsSnapshot()` instead of dashboard flows. The report includes each
   tracked device's attachment state, cloud state, counters, OTA progress, and shared buffer usage.
-  Snapshots are built on demand without I/O; the demo reads them while visible.
+  `DeviceReport.cloudError` is `AUTH_REJECTED` while uploads of a device's backlog are paused on a
+  rejected key. Snapshots are built on demand without I/O; the demo reads them while visible. A report
+  keeps at most 64 devices that are no longer attached (those whose attachments ended last), so a host
+  attaching ever new peripherals doesn't grow it without bound.
+- **The library's manifest declares only `INTERNET` and `ACCESS_NETWORK_STATE`** (and the managed
+  service). Apps running a `ManagedGateway` declare the BLE and location permissions, and apps using
+  `SpotflowGatewayService` the foreground-service and notification ones, in their own manifest; see
+  "Permissions and manifest" in the README. Merged in from the library, they capped the app's location
+  permission at API 30 and marked its scans `neverForLocation`.
+- **Reported types are plain classes**, not data classes: `GatewayReport`, `DeviceReport`,
+  `BufferUsage`, `FirmwareTransfer`, `DeviceError`, `AttachmentEnd`, `AttachmentState.Ready`/`Ended`
+  and `ScanStatus` compare by value as before, but can't be destructured (`val (a, b) = report`), so
+  fields can be added later without breaking apps. Read the properties by name. The app can't create or
+  `copy` them.
 - `Attachment.detach()` is the only public way to stop a host attachment. It returns immediately;
   use `awaitEnd()` for the outcome after best-effort TX stream cleanup (up to 2 s). The gateway does
   not disconnect the host's link. `shutdown()` requests shutdown in the background and rejects new
@@ -140,8 +97,13 @@ the app attaches, and does not scan. Scanning, connecting and reconnecting moved
   be 10 s per frame, counted once the frame held the GATT queue).
 - An attached session that fails — e.g. on a rejected key or a duplicate device ID — ends; the app
   decides whether to attach the device again. The managed gateway retries as before.
-- The types the gateway reports — `GatewayReport`, `DeviceReport`, `BufferUsage`, `DeviceError`,
-  `FirmwareTransfer`, `AttachmentEnd`, `ScanStatus` — cannot be created or `copy`d by the app.
+- `GattProfile`'s UUIDs are static fields for Java (`GattProfile.SERVICE`, was `getSERVICE()`).
+- `startScanning()` is no longer annotated `@RequiresPermission(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)`.
+  Those permissions exist only from Android 12, so for an app supporting older versions lint demanded a
+  check that always fails there (Android 11 and older need location instead). Its documentation lists
+  what each version needs. It never threw for a missing permission: discovery reports it as
+  `ScanState.RETRYING` and starts once the permission is granted.
+- The library is documented as Kotlin-first: its extension points are suspending functions.
 
 ### Removed
 
@@ -157,6 +119,16 @@ the app attaches, and does not scan. Scanning, connecting and reconnecting moved
 ### Fixed
 
 - Frames are at most 512 bytes, the protocol's limit on a GATT value; at an MTU of 517 they could be 514.
+- **Desired configuration could be acknowledged to the broker without reaching the device.** After three
+  failed writes — timeouts, or the link dropping mid-write — it was dropped and acknowledged. Failed
+  writes are now retried, and after three in a row the configuration waits, unacknowledged, for the
+  device's next session.
+- Desired configuration and OTA commands the broker resends after an MQTT reconnect are matched to the
+  queued messages in order, so each is written once. Before, only a resend of the last queued message
+  was recognized: with two queued, both were written twice, the older one last for a moment.
+- A gateway restarted in place (`SpotflowGatewayService.restart`, React Native reconfiguring) could lose
+  its OTA artifact files to the gateway it replaced, which deletes its own while shutting down; each
+  gateway now keeps them in a directory of its own.
 
 ### Migrating from 0.3.x
 

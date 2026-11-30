@@ -3,7 +3,6 @@ set -euo pipefail
 
 # Run from react-native/ after the frozen install. Publish only the tarballs checked here.
 destination=${1:?Usage: bash scripts/pack-release.sh <pack-destination>}
-native_version=$(sed -n 's/^spotflowVersion=//p' ../gradle.properties)
 mkdir -p "$destination"
 destination=$(cd "$destination" && pwd)
 
@@ -26,7 +25,7 @@ pack_and_check() {
     tar -xOzf "$tarball" package/LICENSE.md | cmp ../LICENSE.md -
 }
 
-native_module="android/maven/io/spotflow/spotflow-ble-gateway/$native_version/spotflow-ble-gateway-$native_version"
 pack_and_check packages/ble-gateway android/build.gradle src/NativeSpotflowGateway.ts \
-    "$native_module.aar" "$native_module.pom" "$native_module.module"
+    android/gateway/java/io/spotflow/ble/SpotflowGateway.kt android/gateway/consumer-rules.pro \
+    android/gateway/dependencies.gradle
 pack_and_check packages/ble-gateway-ble-manager
