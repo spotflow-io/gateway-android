@@ -1,14 +1,14 @@
 # React Native packages
 
 - [`@spotflow/react-native-ble-gateway`](packages/ble-gateway): the gateway as a React Native module
-  (Android). The native module wraps `SpotflowGateway` from this repository and implements `BleLink` by
-  forwarding each GATT operation to a JS driver.
+  (Android). The native module compiles `SpotflowGateway` from this repository's sources and implements
+  `BleLink` by forwarding each GATT operation to a JS driver.
 - [`@spotflow/react-native-ble-gateway-ble-manager`](packages/ble-gateway-ble-manager): the driver for
   `react-native-ble-manager`, as used by SimpleLink Connect.
 
 ## Development
 
-Needs Node 22.18 or newer and the pnpm version pinned in `package.json`. Bundling the AAR also needs
+Needs Node 22.18 or newer and the pnpm version pinned in `package.json`. Bundling the gateway also needs
 JDK 17 and the Android SDK. CI installs from `pnpm-lock.yaml` without running dependency scripts.
 The workspace applies the platform frontend's one-week release delay and trust downgrade checks.
 
@@ -17,12 +17,12 @@ pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
 pnpm typecheck      # checks both workspaces
 pnpm test           # runs the TypeScript sources with Node's test runner
 pnpm build          # builds lib/ in both packages
-pnpm bundle-android # builds the gateway AAR into packages/ble-gateway/android/maven
+pnpm bundle-android # copies the gateway into packages/ble-gateway/android/gateway
 ```
 
-`pnpm pack` in `packages/ble-gateway` bundles the AAR and builds `lib/` first. The gateway version the
-module expects is `spotflowGatewayVersion` in `packages/ble-gateway/android/build.gradle`; the bundle
-script refuses to run if it differs from `spotflowVersion` in the root `gradle.properties`.
+`pnpm bundle-android` copies the gateway's Kotlin sources and consumer ProGuard rules into the module,
+and writes `dependencies.gradle` with the dependencies its published POM declares. `pnpm pack` in
+`packages/ble-gateway` bundles the gateway and builds `lib/` first.
 
 To try unpublished packages, run `bash scripts/pack-release.sh <destination>`, then install the two
 tarballs in the app with `pnpm add <bridge.tgz> <driver.tgz>` and rebuild it.
@@ -36,8 +36,9 @@ provides the React Native Gradle plugin and codegen. Its unit tests run there to
 
 ## Publishing
 
-The Android AAR, POM and Gradle metadata ship inside `@spotflow/react-native-ble-gateway`, so apps such
-as SimpleLink Connect install both packages from npm and need no Maven repository for the gateway.
+The gateway's Kotlin sources ship inside `@spotflow/react-native-ble-gateway`, and the app compiles them
+with the module. Its dependencies come from Maven Central and Google, so apps such as SimpleLink Connect
+install both packages from npm and need no Maven repository for the gateway.
 
 GitHub Actions stages both packages with [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/),
 without npm tokens. The staging jobs upload tarballs built and tested by CI without running package
@@ -72,14 +73,12 @@ from the job log with `pnpm stage view <stage-id>` and `pnpm stage approve <stag
    summary has the `pnpm add` command to run after approval. In apps, pin the exact versions, not the
    `alpha` tag.
 
-Every CI run has its own version, and the Android gateway inside gets one to match (for example
-`0.4.0-alpha.8.57.1`). The driver's peer dependency pins the exact bridge alpha. To publish a newer
-alpha, push to the PR or re-run all jobs in its CI workflow. Versions can't be published twice.
+Every CI run has its own version (for example `0.1.0-alpha.8.57.1`). The driver's peer dependency pins
+the exact bridge alpha. To publish a newer alpha, push to the PR or re-run all jobs in its CI workflow. Versions can't be published twice.
 
 ### Stable releases
 
-1. Update `spotflowVersion` in the root `gradle.properties` and `spotflowGatewayVersion` in
-   `packages/ble-gateway/android/build.gradle` together. Bump the npm package versions in their
+1. Update `spotflowVersion` in the root `gradle.properties`. Bump the npm package versions in their
    manifests when their contents change, and refresh the lockfile (`pnpm install --lockfile-only
    --ignore-scripts --ignore-pnpmfile`). The driver's workspace peer range is converted to a registry
    semver range when packed.

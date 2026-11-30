@@ -16,7 +16,7 @@
     "!src/**/__tests__",
     "android/build.gradle",
     "android/src/main",
-    "android/maven",
+    "android/gateway",
     "react-native.config.js"
   ],
   "scripts": {

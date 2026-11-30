@@ -57,6 +57,11 @@
 - React Native: the type declarations keep the constructors of `SpotflowGateway`, `Attachment` and
   `BleManagerLink`, so a `new SpotflowGateway()` without arguments no longer type-checks and then fails
   at runtime. Apps don't construct them. `BleManagerLink.markDisconnected()` is no longer public.
+- React Native: **the bridge compiles the gateway from source** instead of bundling its AAR in a local
+  Maven repository. The gateway's dependencies resolve from Maven Central and Google, so apps no longer
+  register a Maven repository for it; remove the `spotflowVendored` repository from `android/build.gradle`
+  if you added it. Builds that configure projects on demand, as Expo's do, couldn't resolve the AAR
+  without it.
 - The `BleLink` contract says what the gateway does: it waits for one call at a time, but may issue the
   next while one it stopped waiting for still runs, so adapters queue calls per connection.
 

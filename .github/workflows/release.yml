@@ -66,8 +66,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C "$RUNNER_TEMP/pnpm-bin"
           echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
 
-      # The bridge's prepack builds the release AAR and publishes it to build/maven-repo before
-      # copying it into the npm package. The GitHub Release uses that same AAR and repository.
+      # The bridge's prepack copies the gateway's sources into the npm package; the GitHub Release takes
+      # the AAR and its Maven repository from this build.
+      - name: Build the release AAR and its Maven repository
+        run: ./gradlew :spotflow-ble-gateway:publishReleasePublicationToDistRepository --stacktrace
+
       - name: Test and pack both npm workspaces
         working-directory: react-native
         run: |

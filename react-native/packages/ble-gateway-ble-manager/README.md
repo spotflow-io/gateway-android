@@ -121,38 +121,14 @@ To relay devices from SimpleLink Connect (Expo 54, React Native 0.81, new archit
    ```
 
    This raises the app's minimum Android version from 7.0 to 8.0.
-3. Register the gateway's bundled Maven repository in `android/build.gradle`, in `allprojects {
-   repositories { … } }`. Expo builds with `--configure-on-demand`, so `:app` resolves its dependencies
-   before Gradle evaluates the module, whose build script would otherwise add the repository:
-
-   ```groovy
-   def spotflowAndroidMavenDir = new File(
-       providers.exec {
-           workingDir(rootDir)
-           commandLine('node', '--print', "require.resolve('@spotflow/react-native-ble-gateway/package.json')")
-       }.standardOutput.asText.get().trim(),
-       '../android/maven'
-   ).canonicalFile
-
-   allprojects {
-       repositories {
-           maven {
-               name = 'spotflowVendored'
-               url = spotflowAndroidMavenDir
-               content { includeModule('io.spotflow', 'spotflow-ble-gateway') }
-           }
-       }
-   }
-   ```
-
-4. The module is autolinked into every Android build; no build flag is needed. The app offers the relay
+3. The module is autolinked into every Android build; no build flag is needed. The app offers the relay
    on `Platform.OS === 'android'` only, as a **Settings → Spotflow Gateway** switch that is off by
    default. It creates the gateway (`createGateway({ ingestKeySource: 'device', otaEnabled: false })`)
    once the switch is on and the app is in the foreground, and shuts it down when the switch is turned
    off or the app goes to the background; the BLE connections stay up either way.
-5. Relay a device once its screen has connected and retrieved services, if `hasSpotflowService()` says
+4. Relay a device once its screen has connected and retrieved services, if `hasSpotflowService()` says
    it has the Spotflow service and the phone is bonded with it: device-key mode reads the ingest key
    over GATT, which the firmware must protect with encryption. Pass the MTU the app negotiated, and call
    `link.setMtu()` after `handleRequestMTU` exchanges a new one. A `RelaySession` per connection starts
    and stops the attachment.
-6. Stop the session when the user disconnects. After every reconnect, create a new link and session.
+5. Stop the session when the user disconnects. After every reconnect, create a new link and session.
