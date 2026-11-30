@@ -1,6 +1,6 @@
 {
   "name": "@spotflow/react-native-ble-gateway-ble-manager",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "react-native-ble-manager driver for @spotflow/react-native-ble-gateway.",
   "license": "BUSL-1.1",
   "repository": {

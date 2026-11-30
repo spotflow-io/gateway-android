@@ -1,6 +1,6 @@
 {
   "name": "@spotflow/react-native-ble-gateway",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Relays Spotflow BLE devices to the Spotflow cloud from a React Native app that owns the BLE connections (Android).",
   "license": "BUSL-1.1",
   "repository": {
