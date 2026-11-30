@@ -52,6 +52,17 @@ jobs:
       - name: Unit tests and public API check
         run: ./gradlew :spotflow-ble-gateway:testDebugUnitTest :app:testDebugUnitTest :spotflow-ble-gateway:apiCheck --stacktrace
 
+      # The log names failed tests only; the reports have their exceptions.
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            spotflow-ble-gateway/build/reports/tests/
+            app/build/reports/tests/
+          if-no-files-found: ignore
+
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

@@ -1,8 +1,16 @@
 # Changelog
 
-## 0.4.2
+## 0.4.3
 
-The Android library is unchanged. Both npm packages are `0.1.1`.
+The Android library is unchanged. Both npm packages are `0.1.1`. 0.4.2 was tagged, but its release
+failed before publishing anything; its changes are below.
+
+### Fixed
+
+- Releases download Robolectric's artifacts, which only tests use, from Google's mirror of Maven Central.
+  Maven Central rate-limited the release's uncached downloads of its Android runtimes.
+
+## 0.4.2
 
 ### Changed
 

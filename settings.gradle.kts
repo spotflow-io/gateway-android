@@ -16,6 +16,12 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // Ahead of Maven Central, for Robolectric only; see robolectricRepository in gradle.properties.
+        maven {
+            name = "robolectricMirror"
+            url = uri(providers.gradleProperty("robolectricRepository").get())
+            content { includeGroup("org.robolectric") }
+        }
         mavenCentral()
     }
 }
