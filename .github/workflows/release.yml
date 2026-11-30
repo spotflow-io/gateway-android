@@ -52,23 +52,6 @@ jobs:
       - name: Unit tests and public API check
         run: ./gradlew :spotflow-ble-gateway:testDebugUnitTest :app:testDebugUnitTest :spotflow-ble-gateway:apiCheck --stacktrace
 
-      # The signing key is given to this one step only; the decoded keystore is removed before it ends.
-      - name: Build the signed demo APK
-        env:
-          SPOTFLOW_KEYSTORE_BASE64: ${{ secrets.SPOTFLOW_KEYSTORE_BASE64 }}
-          SPOTFLOW_KEYSTORE_PASSWORD: ${{ secrets.SPOTFLOW_KEYSTORE_PASSWORD }}
-          SPOTFLOW_KEY_ALIAS: ${{ secrets.SPOTFLOW_KEY_ALIAS }}
-          SPOTFLOW_KEY_PASSWORD: ${{ secrets.SPOTFLOW_KEY_PASSWORD }}
-        run: |
-          if [ -z "$SPOTFLOW_KEYSTORE_BASE64" ]; then
-            echo "::error::SPOTFLOW_KEYSTORE_BASE64 secret is not set; refusing to publish an unsigned APK."
-            exit 1
-          fi
-          export SPOTFLOW_KEYSTORE_FILE="$RUNNER_TEMP/spotflow.keystore"
-          trap 'rm -f "$SPOTFLOW_KEYSTORE_FILE"' EXIT
-          echo "$SPOTFLOW_KEYSTORE_BASE64" | base64 --decode > "$SPOTFLOW_KEYSTORE_FILE"
-          ./gradlew --no-daemon :app:assembleRelease --stacktrace
-
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -83,7 +66,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C "$RUNNER_TEMP/pnpm-bin"
           echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
 
-    # The bridge's prepack builds the release AAR and publishes it to build/maven-repo before
+      # The bridge's prepack builds the release AAR and publishes it to build/maven-repo before
       # copying it into the npm package. The GitHub Release uses that same AAR and repository.
       - name: Test and pack both npm workspaces
         working-directory: react-native
@@ -98,7 +81,6 @@ jobs:
       - name: Collect Android release artifacts
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/spotflow-gateway-${GITHUB_REF_NAME}.apk"
           cp spotflow-ble-gateway/build/outputs/aar/spotflow-ble-gateway-release.aar \
              "dist/spotflow-ble-gateway-${GITHUB_REF_NAME}.aar"
           # The licence asks to be displayed with every copy: it travels with the library.
@@ -131,6 +113,95 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+
+  demo-apk:
+    name: Build the optional signed demo APK
+    needs: build
+    runs-on: ubuntu-24.04
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - name: Check whether demo signing is configured
+        id: signing
+        env:
+          HAS_SIGNING_SECRETS: ${{ secrets.SPOTFLOW_KEYSTORE_BASE64 != '' && secrets.SPOTFLOW_KEYSTORE_PASSWORD != '' && secrets.SPOTFLOW_KEY_ALIAS != '' && secrets.SPOTFLOW_KEY_PASSWORD != '' }}
+        run: |
+          echo "enabled=$HAS_SIGNING_SECRETS" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_SIGNING_SECRETS" != true ]; then
+            echo 'Demo APK omitted: all four Android signing secrets are required.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check out
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK packages are installed
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-35' 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Set up Gradle
+        if: steps.signing.outputs.enabled == 'true'
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-disabled: true
+
+      # Only this step receives the signing credentials. Never upload an unsigned demo APK.
+      - name: Sign the demo APK
+        id: sign
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          SPOTFLOW_KEYSTORE_BASE64: ${{ secrets.SPOTFLOW_KEYSTORE_BASE64 }}
+          SPOTFLOW_KEYSTORE_PASSWORD: ${{ secrets.SPOTFLOW_KEYSTORE_PASSWORD }}
+          SPOTFLOW_KEY_ALIAS: ${{ secrets.SPOTFLOW_KEY_ALIAS }}
+          SPOTFLOW_KEY_PASSWORD: ${{ secrets.SPOTFLOW_KEY_PASSWORD }}
+        run: |
+          umask 077
+          export SPOTFLOW_KEYSTORE_FILE="$RUNNER_TEMP/spotflow.keystore"
+          trap 'rm -f "$SPOTFLOW_KEYSTORE_FILE"' EXIT
+          printf '%s' "$SPOTFLOW_KEYSTORE_BASE64" | base64 --decode > "$SPOTFLOW_KEYSTORE_FILE"
+          ./gradlew --no-daemon :app:assembleRelease --stacktrace
+          apk="spotflow-gateway-${GITHUB_REF_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed demo artifact
+        if: steps.sign.outputs.signed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-demo-apk
+          path: spotflow-gateway-${{ github.ref_name }}.apk
+          if-no-files-found: error
+
+  github-demo-apk:
+    name: Attach the signed demo APK to the GitHub Release
+    needs: [github-release, demo-apk]
+    if: needs.demo-apk.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed demo artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-demo-apk
+          path: dist
+
+      - name: Attach APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "dist/spotflow-gateway-${GITHUB_REF_NAME}.apk" --repo "$GITHUB_REPOSITORY"
 
   npm-release:
     name: Stage on npm

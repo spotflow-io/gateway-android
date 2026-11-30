@@ -641,8 +641,9 @@ updates; a few are held back on purpose, each with its reason in `.github/depend
 **Releasing:** set `spotflowVersion` in `gradle.properties` (the one version of the library and the demo;
 the demo's version code is derived from it), commit, and tag that commit `v<version>`. The tag runs
 `.github/workflows/release.yml`, which refuses to continue if the tag and `spotflowVersion` disagree, then
-tests and publishes the signed APK, the AAR, its Maven repository and both npm tarballs as a GitHub Release,
-and stages the npm packages for maintainer approval. Pull requests can also get staged npm alphas; see
+tests and publishes the AAR, its Maven repository and both npm tarballs as a GitHub Release,
+and stages the npm packages for maintainer approval. A separate job adds the signed demo APK if signing
+is configured. Pull requests can also get staged npm alphas; see
 [Publishing](react-native/README.md#publishing).
 
 ### Signing
@@ -653,8 +654,9 @@ from the `SPOTFLOW_KEYSTORE_BASE64` repository secret (plus the three others). T
 only to the one workflow step that signs, and only for pushes to `main` and release tags: pull-request
 builds are signed with the runner's debug key. With the key, debug and release builds are signed
 identically, so every APK CI builds from `main` can update the previous one. Without it, local debug
-builds use your machine's debug key and release builds are unsigned — and the release workflow refuses to
-publish.
+builds use your machine's debug key and local release builds are unsigned. The release workflow omits the
+APK unless all four signing secrets are configured. Missing or failing APK signing does not block the
+library release or npm staging.
 
 ## Testing
 

@@ -85,6 +85,7 @@ alpha, push to the PR or re-run all jobs in its CI workflow. Versions can't be p
    semver range when packed.
 2. Merge, then tag the merged commit `v<spotflowVersion>`. `release.yml` tests and packs both packages,
    attaches the tarballs to the GitHub Release, and stages them on npm with the `latest` dist-tag.
+   Android demo APK signing is optional and does not block npm staging.
 
 If only one upload succeeds, check **Staged Packages** before retrying. Don't restage a version that's
 already staged or live. A maintainer can stage just the missing tarball from the GitHub Release with
