@@ -62,6 +62,7 @@
 
 ### Fixed
 
+- The AAR and npm releases no longer depend on signing the optional demo APK.
 - **Desired configuration could be acknowledged to the broker without reaching the device.** After three
   failed writes — timeouts, or the link dropping mid-write — it was dropped and acknowledged. Failed
   writes are now retried, and after three in a row the configuration waits, unacknowledged, for the
