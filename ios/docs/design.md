@@ -160,8 +160,9 @@ The shape mirrors Android. Names follow Swift conventions (`deviceID`, lower-cam
 
 ```swift
 public final class SpotflowGateway: Sendable {
-    public init(credentials: any CredentialsProvider, options: GatewayOptions = .default)
-    public static func usingDeviceIngestKeys(options: GatewayOptions = .default) -> SpotflowGateway
+    /// Throws `GatewayError.invalidOptions` for an option out of range.
+    public init(credentials: any CredentialsProvider, options: GatewayOptions = .default) throws
+    public static func usingDeviceIngestKeys(options: GatewayOptions = .default) throws -> SpotflowGateway
 
     /// Throws `GatewayError.shutDown`. Attaching the same peripheral again ends the previous attachment `.replaced`.
     public func attach(_ link: any BleLink) throws -> Attachment
@@ -198,7 +199,7 @@ public final class Attachment: Sendable {
     public let peripheralID: UUID
     public var state: AttachmentState { get }
     public var stateUpdates: AsyncStream<AttachmentState> { get }   // current state first; finishes after .ended
-    public func awaitEnd() async -> AttachmentEnd
+    public func awaitEnd() async throws -> AttachmentEnd             // throws only CancellationError
     public func detach()
 }
 
@@ -239,7 +240,9 @@ Deliberate differences from Android:
 - `Context` goes away. The option `storageDirectory` covers the only use of it, the file locations.
 - `address: String` becomes `peripheralID: UUID`. iOS has no MAC addresses (§5.4).
 - Swift has no Kotlin-style `StateFlow`. `state` and `stateUpdates` are its counterparts, and
-  `awaitEnd()` is unchanged.
+  `awaitEnd()` is unchanged apart from throwing `CancellationError` when its waiter is cancelled.
+- The initializers throw for invalid options: Swift options are a plain struct, validated on use rather
+  than by a builder.
 - `BleLinkError.pairingLost` is new. iOS reports a lost pairing as an error on the operation, while
   Android detects it by polling the bond state.
 
@@ -349,7 +352,7 @@ delivers it again. **Decision: use an existing client and relax these two points
 
 | Android guarantee | iOS |
 | --- | --- |
-| A C2D message is acked to the broker only after the device has it. | Acked on arrival. Pending desired configuration and OTA commands live in memory. After a restart, the cloud's resend on connect or subscribe restores them. Desired configuration is state, so only the latest is kept. OTA commands are deduplicated by payload. The redelivery matching (`expectRedelivery`) is not needed. |
+| A C2D message is acked to the broker only after the device has it. | Acked on arrival. Pending desired configuration and OTA commands wait in memory, in the same queue as on Android; a resend that matches the message waiting joins it. After a restart, the cloud's resend on connect or subscribe restores them. |
 | A persistent session (`cleanStart = false`, expiry 3600 s) also holds C2D messages while the gateway is offline. | A clean session. Offline messages are restored the same way. This also keeps the client from storing and resending publishes by itself. CocoaMQTT would otherwise persist every unacked QoS 1 payload in `UserDefaults`. |
 | No retransmission inside the client. | CocoaMQTT retries unacked publishes after `deliverTimeout`. Set it above the 20 s stall timeout, so CloudLink's reconnect gets there first. Any duplicates fit the at-least-once contract that already applies. |
 

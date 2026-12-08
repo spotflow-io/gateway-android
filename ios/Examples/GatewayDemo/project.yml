@@ -1,0 +1,29 @@
+# Generate the Xcode project with XcodeGen: `xcodegen generate` in this directory.
+name: GatewayDemo
+options:
+  bundleIdPrefix: io.spotflow
+  deploymentTarget:
+    iOS: "15.1"
+packages:
+  SpotflowBleGateway:
+    path: ../..
+targets:
+  GatewayDemo:
+    type: application
+    platform: iOS
+    sources: [GatewayDemo]
+    dependencies:
+      - package: SpotflowBleGateway
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.spotflow.gateway.demo
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Spotflow Gateway
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Connects to Spotflow devices to relay their diagnostics to the Spotflow cloud.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait

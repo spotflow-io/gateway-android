@@ -1,0 +1,404 @@
+import CocoaMQTT
+import Foundation
+
+/// One MQTT-over-TLS connection to the Spotflow cloud for a single device, through CocoaMQTT.
+///
+/// Authentication follows the Spotflow ingest model: MQTT username = device ID, MQTT password = the
+/// ingest key from the credentials provider. The MQTT client identifier is also the device ID, so the
+/// broker allows only one connection per device; the gateway keeps at most one uplink per device ID.
+///
+/// Delivery is at-least-once (QoS 1): when a connection is lost, the publishes still waiting for their
+/// acknowledgement may or may not have reached the broker, and the gateway sends them again.
+///
+/// Unlike the Android gateway, this one uses a clean session and lets the client acknowledge desired
+/// configuration and OTA commands as they arrive: the cloud sends a device's desired configuration on
+/// every new connection, and an unfinished OTA update on every subscription, which is what restores
+/// anything lost with the app (see the design document, D1).
+///
+/// Every connection uses a fresh client. A client keeps publishes that were queued or in flight when its
+/// connection dropped, and would send them again on its next connection, next to the drain loop's own
+/// retry; a fresh client has nothing of the kind. No automatic reconnect: the drain loop owns it.
+final class MqttUplink: Uplink, @unchecked Sendable {
+    static let category = "SpotflowMqtt"
+
+    /// How long a connection attempt (TCP, TLS and CONNACK) may take.
+    private static let connectTimeoutSeconds: TimeInterval = 30
+
+    private let deviceID: String
+    private let credentials: any CredentialsProvider
+    private let config: MqttConfig
+    private let lock = Lock()
+    private var session: ClientSession?
+    private var handlers = Handlers()
+    private var otaMayBeHeld = false
+
+    private struct Handlers {
+        var desired: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)?
+        var ota: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)?
+        var lost: (@Sendable () -> Void)?
+    }
+
+    init(deviceID: String, credentials: any CredentialsProvider, config: MqttConfig) {
+        self.deviceID = deviceID
+        self.credentials = credentials
+        self.config = config
+    }
+
+    var desiredConfigurationHandler: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)? {
+        get { lock.withLock { handlers.desired } }
+        set { lock.withLock { handlers.desired = newValue } }
+    }
+
+    var otaCommandHandler: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)? {
+        get { lock.withLock { handlers.ota } }
+        set { lock.withLock { handlers.ota = newValue } }
+    }
+
+    var onConnectionLost: (@Sendable () -> Void)? {
+        get { lock.withLock { handlers.lost } }
+        set { lock.withLock { handlers.lost = newValue } }
+    }
+
+    private var current: ClientSession? { lock.withLock { session } }
+
+    var isConnected: Bool { current?.isReady ?? false }
+
+    var isOtaSubscribed: Bool { current.map { $0.isReady && $0.otaSubscribed } ?? false }
+
+    var mayHoldOtaSubscription: Bool { lock.withLock { otaMayBeHeld } }
+
+    func subscribeOta() async throws {
+        let session = try readySession()
+        // Before the SUBACK: the broker may hold the subscription even if the answer never arrives.
+        lock.withLock { otaMayBeHeld = true }
+        try await session.subscribe(SpotflowTopics.otaCommands)
+        session.otaSubscribed = true
+    }
+
+    func unsubscribeOta() async throws {
+        let session = try readySession()
+        try await session.unsubscribe(SpotflowTopics.otaCommands)
+        session.otaSubscribed = false
+        lock.withLock { otaMayBeHeld = false }
+    }
+
+    private func readySession() throws -> ClientSession {
+        guard let session = current, session.isReady else {
+            throw UplinkDisconnectedError(description: "MQTT is not connected", rejectedByBroker: false)
+        }
+        return session
+    }
+
+    /// Connects and subscribes to the desired-configuration topic. Throws `MqttAuthError` if the broker
+    /// rejects the credentials, or `MqttConnectError` for other connect failures.
+    func connect() async throws {
+        let ingestKey = try await credentials.ingestKey(deviceID: deviceID)
+        let fresh = ClientSession(uplink: self, deviceID: deviceID, config: config)
+        let previous = lock.withLock { () -> ClientSession? in
+            defer { session = fresh }
+            // With a clean session, a subscription ends with its connection.
+            otaMayBeHeld = false
+            return session
+        }
+        previous?.discard()
+        do {
+            try await fresh.connect(ingestKey: ingestKey, timeout: Self.connectTimeoutSeconds)
+        } catch {
+            // Never leave a half-established connection (e.g. connected but not subscribed).
+            fresh.discard()
+            if error is CancellationError || error is MqttAuthError || error is MqttConnectError { throw error }
+            throw MqttConnectError(description: "MQTT connection failed (\(describe(error)))")
+        }
+    }
+
+    func startPublish(topic: String, payload: Data) -> Deferred<Void> {
+        guard let session = current, session.isReady else {
+            let failed = Deferred<Void>()
+            failed.fail(UplinkDisconnectedError(description: "MQTT is not connected", rejectedByBroker: false))
+            return failed
+        }
+        return session.publish(topic: topic, payload: payload)
+    }
+
+    func disconnect() async {
+        guard let session = current else { return }
+        session.ready = false // a deliberate disconnect is not a lost connection
+        session.discard()
+        await session.disconnected.join()
+    }
+
+    // MARK: - Callbacks from the client session
+
+    fileprivate func isCurrent(_ session: ClientSession) -> Bool {
+        lock.withLock { self.session === session }
+    }
+
+    fileprivate func sessionLost(_ session: ClientSession) {
+        guard isCurrent(session) else { return }
+        onConnectionLost?()
+    }
+
+    /// The broker accepts a subscription to `config-cbor-c2d` but publishes desired configuration on a
+    /// per-device topic below it (seen: `config-cbor-c2d/<workspace>/<device>`), which that filter doesn't
+    /// match under MQTT rules. Like the Device SDK, anything under the topic is desired configuration.
+    fileprivate func received(_ session: ClientSession, topic: String, payload: Data) {
+        guard isCurrent(session) else { return }
+        let kind: String
+        let handler: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)?
+        if SpotflowTopics.isTopicOrBelow(SpotflowTopics.desiredConfiguration, topic) {
+            kind = "desired configuration"
+            handler = desiredConfigurationHandler
+        } else if SpotflowTopics.isTopicOrBelow(SpotflowTopics.otaCommands, topic) {
+            kind = "OTA command"
+            handler = otaCommandHandler
+        } else {
+            Log.w(Self.category, "ignoring message for \(deviceID) on unexpected topic '\(topic)'")
+            return
+        }
+        Log.d(Self.category, "\(kind) for \(deviceID) on '\(topic)' (\(payload.count) bytes)")
+        // The client has acknowledged it already; the cloud sends it again on the next connection.
+        handler?(payload) {}
+    }
+}
+
+/// An MQTT 5 reason code, for logs and errors.
+private func reasonName(_ code: UInt8) -> String {
+    "reason code 0x" + String(code, radix: 16, uppercase: true)
+}
+
+/// One CocoaMQTT client, used for a single connection, and what is known about that connection.
+private final class ClientSession: @unchecked Sendable {
+    private let client: CocoaMQTT5
+    private let queue: DispatchQueue
+    private weak var uplink: MqttUplink?
+    private let deviceID: String
+    private let lock = Lock()
+
+    private var readyFlag = false
+    private var otaSubscribedFlag = false
+    private var publishes: [UInt16: Deferred<Void>] = [:]
+    private var subscriptions: [String: Deferred<Void>] = [:]
+    private var unsubscriptions: [String: Deferred<Void>] = [:]
+    /// The reason of the broker's DISCONNECT, if it sent one.
+    private var brokerReason: CocoaMQTTDISCONNECTReasonCode?
+
+    /// Completes with the CONNACK.
+    private let connected = Deferred<Void>()
+
+    /// Completes when the connection ends; true if the broker ended it in protest.
+    let lost = Deferred<Bool>()
+
+    /// Completes once the client has disconnected, or never connected.
+    let disconnected = Deferred<Void>()
+
+    init(uplink: MqttUplink, deviceID: String, config: MqttConfig) {
+        self.uplink = uplink
+        self.deviceID = deviceID
+        queue = DispatchQueue(label: "io.spotflow.ble.mqtt.\(deviceID)")
+        client = CocoaMQTT5(clientID: deviceID, host: config.host, port: UInt16(config.port))
+        client.username = deviceID
+        client.keepAlive = config.keepAliveSeconds
+        client.cleanSession = true
+        client.autoReconnect = false
+        client.enableSSL = config.useTls
+        client.inflightWindowSize = 16
+        client.messageQueueSize = 1024
+        client.delegateQueue = queue
+        // CocoaMQTT's own log stays at its default level, warnings: its debug output includes payloads.
+        installCallbacks()
+    }
+
+    var isReady: Bool {
+        lock.withLock { readyFlag } && client.connState == .connected
+    }
+
+    var ready: Bool {
+        get { lock.withLock { readyFlag } }
+        set { lock.withLock { readyFlag = newValue } }
+    }
+
+    var otaSubscribed: Bool {
+        get { lock.withLock { otaSubscribedFlag } }
+        set { lock.withLock { otaSubscribedFlag = newValue } }
+    }
+
+    func connect(ingestKey: String, timeout: TimeInterval) async throws {
+        client.password = ingestKey
+        guard client.connect(timeout: timeout) else {
+            disconnected.complete(())
+            throw MqttConnectError(description: "MQTT connection could not be started")
+        }
+        // The client's timeout covers the socket only: a broker that never answers is given up on here.
+        let connected = self.connected
+        let answered: Void? = try await withTimeout(milliseconds: Int64(timeout * 1000), clock: SystemClock()) {
+            try await connected.value()
+        }
+        guard answered != nil else { throw MqttConnectError(description: "MQTT connection timed out") }
+        try await subscribe(SpotflowTopics.desiredConfiguration)
+        ready = true
+    }
+
+    /// Subscribes to [topic] at QoS 1. Throws `MqttConnectError` if the connection is lost meanwhile or
+    /// the broker refuses.
+    func subscribe(_ topic: String) async throws {
+        let answer = Deferred<Void>()
+        lock.withLock { subscriptions[topic] = answer }
+        guard !lost.isCompleted else { throw MqttConnectError(description: "MQTT connection lost before subscribing") }
+        client.subscribe(topic, qos: .qos1)
+        try await answer.value()
+    }
+
+    func unsubscribe(_ topic: String) async throws {
+        let answer = Deferred<Void>()
+        lock.withLock { unsubscriptions[topic] = answer }
+        guard !lost.isCompleted else { throw MqttConnectError(description: "MQTT connection lost before unsubscribing") }
+        client.unsubscribe(topic)
+        try await answer.value()
+    }
+
+    func publish(topic: String, payload: Data) -> Deferred<Void> {
+        let acknowledged = Deferred<Void>()
+        // Under the lock, so the acknowledgement (handled on the delegate queue, which takes it too)
+        // cannot arrive before the publish is registered.
+        lock.withLock {
+            let message = CocoaMQTT5Message(topic: topic, payload: [UInt8](payload), qos: .qos1)
+            let id = client.publish(message, properties: MqttPublishProperties())
+            if id > 0 {
+                publishes[UInt16(id)] = acknowledged
+            } else {
+                acknowledged.fail(UplinkDisconnectedError(description: "MQTT client refused the publish", rejectedByBroker: false))
+            }
+        }
+        return acknowledged
+    }
+
+    /// Stops using this client and makes sure it ends up disconnected.
+    func discard() {
+        ready = false
+        if client.connState == .disconnected {
+            disconnected.complete(())
+        } else {
+            client.disconnect()
+        }
+    }
+
+    private func installCallbacks() {
+        client.didConnectAck = { [weak self] _, reason, _ in
+            self?.onConnAck(reason)
+        }
+        client.didPublishAck = { [weak self] _, id, ack in
+            self?.onPubAck(id, ack?.reasonCode)
+        }
+        client.didSubscribeTopics = { [weak self] _, success, failed, ack in
+            self?.onSubAck(success: success, failed: failed, ack: ack)
+        }
+        client.didUnsubscribeTopics = { [weak self] _, topics, _ in
+            self?.onUnsubAck(topics)
+        }
+        client.didReceiveMessage = { [weak self] _, message, _, _ in
+            guard let self else { return }
+            self.uplink?.received(self, topic: message.topic, payload: Data(message.payload))
+        }
+        // The broker's DISCONNECT, which comes before the connection closes. Kept here: the client forgets
+        // its reason when the socket then closes with an error, as it does after a broker's DISCONNECT.
+        client.didDisconnectReasonCode = { [weak self] _, reason in
+            guard let self else { return }
+            self.lock.withLock { self.brokerReason = reason }
+        }
+        client.didDisconnect = { [weak self] _, error in
+            self?.onDisconnected(error)
+        }
+    }
+
+    private func onConnAck(_ reason: CocoaMQTTCONNACKReasonCode) {
+        if reason == .success {
+            Log.i(MqttUplink.category, "MQTT connected for \(deviceID)")
+            connected.complete(())
+            return
+        }
+        // Don't expose broker-provided text from an attempt that used a secret.
+        switch reason {
+        case .badUsernameOrPassword:
+            connected.fail(MqttAuthError(description: "Broker rejected the ingest key (BAD_USER_NAME_OR_PASSWORD)"))
+        case .notAuthorized:
+            connected.fail(MqttAuthError(description: "Broker rejected the ingest key (NOT_AUTHORIZED)"))
+        case .banned:
+            connected.fail(MqttAuthError(description: "Broker rejected the ingest key (BANNED)"))
+        default:
+            connected.fail(MqttConnectError(description: "Broker refused the connection (\(reasonName(reason.rawValue)))"))
+        }
+    }
+
+    private func onPubAck(_ id: UInt16, _ reason: CocoaMQTTPUBACKReasonCode?) {
+        guard let acknowledged = lock.withLock({ publishes.removeValue(forKey: id) }) else { return }
+        switch reason {
+        case nil, .success?, .noMatchingSubscribers?:
+            acknowledged.complete(())
+        case .quotaExceeded?:
+            acknowledged.fail(UplinkThrottledError(description: "Broker refused the message: quota exceeded"))
+        case let reason?:
+            acknowledged.fail(UplinkRefusedError(description: "Broker refused the message (\(reasonName(reason.rawValue)))"))
+        }
+    }
+
+    private func onSubAck(success: NSDictionary, failed: [String], ack: MqttDecodeSubAck?) {
+        let refused = ack?.reasonCodes.contains { $0.rawValue >= 0x80 } ?? false
+        let answers = lock.withLock { () -> [(String, Deferred<Void>)] in
+            let topics = (success.allKeys.compactMap { $0 as? String }) + failed
+            return topics.compactMap { topic in subscriptions.removeValue(forKey: topic).map { (topic, $0) } }
+        }
+        for (topic, answer) in answers {
+            if refused || failed.contains(topic) {
+                let codes = ack?.reasonCodes.map { reasonName($0.rawValue) } ?? []
+                answer.fail(MqttConnectError(description: "Broker refused the subscription to '\(topic)' (\(codes))"))
+            } else {
+                Log.d(MqttUplink.category, "subscribed \(deviceID) to '\(topic)'")
+                answer.complete(())
+            }
+        }
+    }
+
+    private func onUnsubAck(_ topics: [String]) {
+        let answers = lock.withLock { topics.compactMap { unsubscriptions.removeValue(forKey: $0) } }
+        for answer in answers { answer.complete(()) }
+    }
+
+    private func onDisconnected(_ error: (any Error)?) {
+        let (wasReady, pending, reason) = lock.withLock { () -> (Bool, [Deferred<Void>], CocoaMQTTDISCONNECTReasonCode?) in
+            let wasReady = readyFlag
+            readyFlag = false
+            let pending = Array(publishes.values) + Array(subscriptions.values) + Array(unsubscriptions.values)
+            publishes.removeAll()
+            subscriptions.removeAll()
+            unsubscriptions.removeAll()
+            return (wasReady, pending, brokerReason)
+        }
+        let rejected = reason != nil && !Self.isBrokersOwnReason(reason)
+        lost.complete(rejected)
+        let name = reason.map { reasonName($0.rawValue) } ?? error.map(describe) ?? "connection closed"
+        connected.fail(MqttConnectError(description: "MQTT connection failed (\(name))"))
+        for answer in pending {
+            answer.fail(UplinkDisconnectedError(description: "MQTT connection lost (\(name))", rejectedByBroker: rejected))
+        }
+        disconnected.complete(())
+        if wasReady {
+            Log.w(MqttUplink.category, "MQTT disconnected for \(deviceID) (\(name))")
+            uplink?.sessionLost(self)
+        }
+    }
+
+    /// Whether the broker ended the connection for a reason of its own, as opposed to objecting to what the
+    /// client sent. A broker that closes the socket without saying why is not given that benefit.
+    private static func isBrokersOwnReason(_ reason: CocoaMQTTDISCONNECTReasonCode?) -> Bool {
+        guard let reason else { return false }
+        switch reason {
+        case .normalDisconnection, .serverBusy, .serverShuttingDown, .keepAliveTimeout, .sessionTakenOver,
+             .administrativeAction, .useAnotherServer, .serverMoved, .connectionRateExceeded, .maximumConnectTime,
+             // Rate and quota limits are about how much is sent, not about any one message.
+             .messageRateTooHigh, .quotaExceeded, .receiveMaximumExceeded:
+            return true
+        default:
+            return false
+        }
+    }
+}

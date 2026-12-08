@@ -1,0 +1,195 @@
+import Foundation
+import Testing
+@testable import SpotflowBleGateway
+
+/// `MqttUplink` over the real CocoaMQTT client against a scripted broker: pins the client's behavior the
+/// gateway relies on (reason codes, acknowledgements, ordering, how a connection ends).
+@Suite(.serialized) struct MqttUplinkBrokerTests {
+    private func uplink(_ broker: ScriptedBroker, key: String = "ingest-key") -> MqttUplink {
+        MqttUplink(
+            deviceID: "device-1",
+            credentials: StaticIngestKey(key),
+            config: MqttConfig(host: "127.0.0.1", port: broker.port, useTls: false)
+        )
+    }
+
+    @Test func connectsAsTheDeviceWithTheIngestKeyAndSubscribes() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        #expect(uplink.isConnected)
+        let connect = try #require(broker.receivedConnects.first)
+        #expect(connect.clientID == "device-1")
+        #expect(connect.username == "device-1")
+        #expect(connect.password == "ingest-key")
+        #expect(connect.cleanStart)
+        #expect(broker.receivedSubscriptions == [SpotflowTopics.desiredConfiguration])
+        await uplink.disconnect()
+        #expect(!uplink.isConnected)
+    }
+
+    @Test func aRejectedKeyIsAnAuthError() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        broker.answerConnect(with: 0x86) // Bad User Name or Password
+        await #expect(throws: MqttAuthError.self) { try await uplink(broker).connect() }
+    }
+
+    @Test func anotherRefusalIsRetryable() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        broker.answerConnect(with: 0x88) // Server unavailable
+        await #expect(throws: MqttConnectError.self) { try await uplink(broker).connect() }
+    }
+
+    @Test func aRefusedSubscriptionFailsTheConnect() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        broker.answerSubscribes(with: 0x87)
+        let uplink = uplink(broker)
+        await #expect(throws: MqttConnectError.self) { try await uplink.connect() }
+        #expect(!uplink.isConnected)
+    }
+
+    @Test func publishesAreAcknowledgedAndArriveInOrder() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        let started = (0..<20).map { uplink.startPublish(topic: SpotflowTopics.ingest, payload: Data([UInt8($0)])) }
+        for publish in started { try await publish.value() }
+        #expect(broker.receivedPublishes.map { $0.payload[0] } == Array(0..<20))
+        #expect(broker.receivedPublishes.allSatisfy { $0.topic == SpotflowTopics.ingest })
+        await uplink.disconnect()
+    }
+
+    @Test func aBrokerOverQuotaThrottles() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        broker.answerPublishes(with: .refuse(0x97))
+        await #expect(throws: UplinkThrottledError.self) { try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1])) }
+        await uplink.disconnect()
+    }
+
+    @Test func aRefusedMessageIsRefused() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        broker.answerPublishes(with: .refuse(0x87))
+        await #expect(throws: UplinkRefusedError.self) { try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1])) }
+        await uplink.disconnect()
+    }
+
+    @Test func aBrokerThatObjectsByDisconnectingRejectsThePublish() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        broker.answerPublishes(with: .disconnect(0x81)) // Malformed packet
+        do {
+            try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1]))
+            Issue.record("the publish succeeded")
+        } catch let error as UplinkDisconnectedError {
+            #expect(error.rejectedByBroker)
+        }
+        #expect(!uplink.isConnected)
+    }
+
+    @Test func aBrokerShuttingDownDoesNotBlameTheMessage() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        broker.answerPublishes(with: .disconnect(0x8B)) // Server shutting down
+        do {
+            try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1]))
+            Issue.record("the publish succeeded")
+        } catch let error as UplinkDisconnectedError {
+            #expect(!error.rejectedByBroker)
+        }
+    }
+
+    @Test func aConnectionLostWithoutAWordDoesNotBlameTheMessage() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        let lost = Deferred<Void>()
+        uplink.onConnectionLost = { lost.complete(()) }
+        try await uplink.connect()
+        broker.answerPublishes(with: .close)
+        do {
+            try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1]))
+            Issue.record("the publish succeeded")
+        } catch let error as UplinkDisconnectedError {
+            #expect(!error.rejectedByBroker)
+        }
+        try await eventually("the loss is reported") { lost.isCompleted }
+    }
+
+    @Test func aDeliberateDisconnectIsNotReportedAsLost() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        let lost = Deferred<Void>()
+        uplink.onConnectionLost = { lost.complete(()) }
+        try await uplink.connect()
+        await uplink.disconnect()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        #expect(!lost.isCompleted)
+    }
+
+    @Test func desiredConfigurationBelowTheSubscribedTopicIsDelivered() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        let received = Locked<[Data]>([])
+        uplink.desiredConfigurationHandler = { payload, ack in
+            received.withLock { $0.append(payload) }
+            ack()
+        }
+        try await uplink.connect()
+        broker.publish(topic: "config-cbor-c2d/workspace/device-1", payload: Data([0xA0]))
+        try await eventually("delivered") { received.current == [Data([0xA0])] }
+        // Acknowledged by the client on arrival (design decision D1).
+        try await eventually("acknowledged") { broker.clientAcknowledgements.count == 1 }
+        await uplink.disconnect()
+    }
+
+    @Test func otaCommandsAreSubscribedOnDemand() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        let received = Locked<[Data]>([])
+        uplink.otaCommandHandler = { payload, _ in received.withLock { $0.append(payload) } }
+        try await uplink.connect()
+        #expect(!uplink.isOtaSubscribed)
+        try await uplink.subscribeOta()
+        #expect(uplink.isOtaSubscribed)
+        #expect(broker.receivedSubscriptions.last == SpotflowTopics.otaCommands)
+        broker.publish(topic: "ota-cbor-c2d/workspace/device-1", payload: Data([0x0A]))
+        try await eventually("delivered") { received.current == [Data([0x0A])] }
+        try await uplink.unsubscribeOta()
+        #expect(!uplink.isOtaSubscribed)
+        await uplink.disconnect()
+    }
+
+    @Test func publishingWhileDisconnectedFailsAtOnce() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        await #expect(throws: UplinkDisconnectedError.self) {
+            try await uplink(broker).publish(topic: SpotflowTopics.ingest, payload: Data([1]))
+        }
+    }
+
+    @Test func anUnreachableBrokerFailsToConnect() async throws {
+        let broker = try ScriptedBroker()
+        let port = broker.port
+        broker.stop()
+        let uplink = MqttUplink(deviceID: "device-1", credentials: StaticIngestKey("k"), config: MqttConfig(host: "127.0.0.1", port: port, useTls: false))
+        await #expect(throws: MqttConnectError.self) { try await uplink.connect() }
+    }
+}
