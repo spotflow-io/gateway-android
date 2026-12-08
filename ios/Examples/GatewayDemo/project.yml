@@ -26,4 +26,3 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: Spotflow Gateway
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Connects to Spotflow devices to relay their diagnostics to the Spotflow cloud.
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
