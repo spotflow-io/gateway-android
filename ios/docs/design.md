@@ -354,9 +354,10 @@ delivers it again. **Decision: use an existing client and relax these two points
 | --- | --- |
 | A C2D message is acked to the broker only after the device has it. | Acked on arrival. Pending desired configuration and OTA commands wait in memory, in the same queue as on Android; a resend that matches the message waiting joins it. After a restart, the cloud's resend on connect or subscribe restores them. |
 | A persistent session (`cleanStart = false`, expiry 3600 s) also holds C2D messages while the gateway is offline. | A clean session. Offline messages are restored the same way. This also keeps the client from storing and resending publishes by itself. CocoaMQTT would otherwise persist every unacked QoS 1 payload in `UserDefaults`. |
-| No retransmission inside the client. | CocoaMQTT retries unacked publishes after `deliverTimeout`. Set it above the 20 s stall timeout, so CloudLink's reconnect gets there first. Any duplicates fit the at-least-once contract that already applies. |
+| No retransmission inside the client. | CocoaMQTT 2.4 resends unacknowledged publishes only when it resumes a persistent session, which a clean session never does. |
+| The client identifier is the device ID. | Empty: the broker assigns one itself, whatever the client sends, and CocoaMQTT 2.4 refuses a CONNACK that assigns an identifier when the client supplied one. |
 
-**Library: CocoaMQTT** (EMQX, `CocoaMQTT5`; 2.3.x, see below):
+**Library: CocoaMQTT** (EMQX, `CocoaMQTT5`, 2.4):
 
 - It installs through both SPM and CocoaPods. Its released versions stay installable from the read-only
   trunk.
@@ -370,23 +371,16 @@ mqtt-nio is the cleaner async/await API. But it brings swift-nio and six other p
 still a release candidate, and a React Native pod could include it only through RN's `spm_dependency`
 helper.
 
-CocoaMQTT is the chosen library (D2), pinned to 2.3.x. Two findings from the first hardware run:
+CocoaMQTT is the chosen library (D2). Its configuration in `MqttUplink`:
 
-- CocoaMQTT 2.4 drops a connection whose CONNACK carries an Assigned Client Identifier although the
-  client supplied one. The Spotflow broker sends one, so 2.4 never connects. Worth raising both with
-  EMQX and with the platform team (the property is meant for clients that sent an empty ID).
-- CocoaMQTT 2.3's TLS socket sets no server name, so there is no SNI (the broker aborts the handshake)
-  and no host-name check of the certificate. `MqttUplink` sets `kCFStreamSSLPeerName` itself.
-
-Its configuration in `MqttUplink`:
-
+- An empty client identifier, which the broker assigns (see the table above). The first hardware run
+  found that the Spotflow broker assigns one even to a client that supplied its own, and that CocoaMQTT
+  2.4 then drops the connection.
 - `cleanSession = true`, so CocoaMQTT neither stores nor resends anything by itself.
 - `autoReconnect = false`, because CloudLink owns reconnecting.
 - `inflightWindowSize = 16`.
-- `deliverTimeout` above the 20 s stall timeout (2.3 resends an unacknowledged publish after it, even
-  on the same connection).
 - `keepAlive = 60`.
-- TLS against the system trust store, with the broker's host as the peer name.
+- TLS against the system trust store; CocoaMQTT sends the broker's host as the server name (SNI).
 
 `MqttUplinkBrokerTests` pins the library behavior we depend on (§8.1), so a CocoaMQTT upgrade that
 changes it fails CI. A staging test checks the cloud's resend on connect and on subscribe (D1). Only

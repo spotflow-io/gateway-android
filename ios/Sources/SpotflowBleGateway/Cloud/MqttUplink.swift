@@ -4,8 +4,9 @@ import Foundation
 /// One MQTT-over-TLS connection to the Spotflow cloud for a single device, through CocoaMQTT.
 ///
 /// Authentication follows the Spotflow ingest model: MQTT username = device ID, MQTT password = the
-/// ingest key from the credentials provider. The MQTT client identifier is also the device ID, so the
-/// broker allows only one connection per device; the gateway keeps at most one uplink per device ID.
+/// ingest key from the credentials provider. The client identifier is left empty: the broker assigns
+/// one itself, whatever the client sends, and returns it in the CONNACK. The gateway keeps at most one
+/// uplink per device ID.
 ///
 /// Delivery is at-least-once (QoS 1): when a connection is lost, the publishes still waiting for their
 /// acknowledgement may or may not have reached the broker, and the gateway sends them again.
@@ -195,22 +196,16 @@ private final class ClientSession: @unchecked Sendable {
         self.uplink = uplink
         self.deviceID = deviceID
         queue = DispatchQueue(label: "io.spotflow.ble.mqtt.\(deviceID)")
-        client = CocoaMQTT5(clientID: deviceID, host: config.host, port: UInt16(config.port))
+        // Empty, for the broker to assign (allowed with a clean session). CocoaMQTT refuses a CONNACK that
+        // assigns an identifier when the client supplied one, which the Spotflow broker does.
+        client = CocoaMQTT5(clientID: "", host: config.host, port: UInt16(config.port))
         client.username = deviceID
         client.keepAlive = config.keepAliveSeconds
         client.cleanSession = true
         client.autoReconnect = false
         client.enableSSL = config.useTls
-        if config.useTls {
-            // The server name, for SNI and for checking the certificate's host name: the client's TLS
-            // socket sets neither by itself, and the broker refuses a handshake without SNI.
-            client.sslSettings = [kCFStreamSSLPeerName as String: config.host as NSString]
-        }
         client.inflightWindowSize = 16
         client.messageQueueSize = 1024
-        // Milliseconds before the client sends an unacknowledged publish again on the same connection.
-        // Beyond the drain loop's stall timeout (20 s), which reconnects with a fresh client first.
-        client.deliverTimeout = 60_000
         client.delegateQueue = queue
         // CocoaMQTT's own log stays at its default level, warnings: its debug output includes payloads.
         installCallbacks()

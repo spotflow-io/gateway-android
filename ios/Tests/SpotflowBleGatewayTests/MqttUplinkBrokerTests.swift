@@ -20,7 +20,7 @@ import Testing
         try await uplink.connect()
         #expect(uplink.isConnected)
         let connect = try #require(broker.receivedConnects.first)
-        #expect(connect.clientID == "device-1")
+        #expect(connect.clientID.isEmpty) // for the broker to assign
         #expect(connect.username == "device-1")
         #expect(connect.password == "ingest-key")
         #expect(connect.cleanStart)
@@ -29,9 +29,8 @@ import Testing
         #expect(!uplink.isConnected)
     }
 
-    /// The Spotflow broker puts an Assigned Client Identifier into its CONNACK even though the client
-    /// supplied one. CocoaMQTT 2.4 drops such a connection; the gateway must accept it.
-    @Test func aBrokerThatAssignsTheClientIdentifierIsAccepted() async throws {
+    /// The Spotflow broker assigns the client identifier itself, so the gateway leaves it to it.
+    @Test func theBrokerAssignsTheClientIdentifier() async throws {
         let broker = try ScriptedBroker()
         defer { broker.stop() }
         broker.assignClientIdentifier("device-1")
@@ -40,6 +39,15 @@ import Testing
         #expect(uplink.isConnected)
         try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1]))
         await uplink.disconnect()
+    }
+
+    @Test func aBrokerThatAssignsNoClientIdentifierIsRefused() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        broker.assignClientIdentifier(nil)
+        let uplink = uplink(broker)
+        await #expect(throws: MqttConnectError.self) { try await uplink.connect() }
+        #expect(!uplink.isConnected)
     }
 
     @Test func aRejectedKeyIsAnAuthError() async throws {

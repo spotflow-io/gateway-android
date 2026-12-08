@@ -30,8 +30,7 @@ Requires iOS 15.1 or newer. In Xcode, add the package `https://github.com/spotfl
 .product(name: "SpotflowBleGateway", package: "gateway-ios"),
 ```
 
-Its only dependency is [CocoaMQTT](https://github.com/emqx/CocoaMQTT), 2.3.x: 2.4 drops the connection when the
-broker's CONNACK carries an Assigned Client Identifier, which the Spotflow broker sends. The app declares
+Its only dependency is [CocoaMQTT](https://github.com/emqx/CocoaMQTT). The app declares
 `NSBluetoothAlwaysUsageDescription` for its own Bluetooth use; the library needs nothing more.
 
 ## Quick start
