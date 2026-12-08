@@ -37,6 +37,12 @@ final class DemoModel: NSObject, ObservableObject {
     private var wanted: Set<UUID> = []
     private var timer: Timer?
 
+    /// Launch arguments for unattended runs (iOS puts `-key value` arguments into the defaults):
+    /// `-autoStart YES` starts the gateway at launch, `-relayAll YES` relays every Spotflow device found,
+    /// and `-useDeviceKeys YES` picks device-key mode.
+    private let autoStart = UserDefaults.standard.bool(forKey: "autoStart")
+    private let relayAll = UserDefaults.standard.bool(forKey: "relayAll")
+
     override init() {
         super.init()
         SpotflowLog.minLevel = .debug
@@ -100,6 +106,15 @@ final class DemoModel: NSObject, ObservableObject {
         central.scanForPeripherals(withServices: [CBUUID(nsuuid: GattProfile.service)])
     }
 
+    /// After a failed attachment (e.g. the pairing alert was not answered in time), reconnects the device
+    /// a little later, which attaches it again.
+    private func retry(_ id: UUID) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.running, self.wanted.contains(id), let peripheral = self.peripherals[id] else { return }
+            self.central.cancelPeripheralConnection(peripheral)
+        }
+    }
+
     private func refresh() {
         report = gateway?.diagnosticsSnapshot()
     }
@@ -112,6 +127,7 @@ final class DemoModel: NSObject, ObservableObject {
             Task { @MainActor [weak self] in
                 for await state in attachment.stateUpdates {
                     self?.devices[id]?.attachmentState = state
+                    if case let .ended(end) = state, end.reason == .failed { self?.retry(id) }
                 }
             }
         } catch {
@@ -123,6 +139,7 @@ final class DemoModel: NSObject, ObservableObject {
 extension DemoModel: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         bluetoothState = central.state
+        if autoStart && !running && central.state == .poweredOn && gateway == nil { start() }
         scan()
     }
 
@@ -130,10 +147,12 @@ extension DemoModel: CBCentralManagerDelegate {
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? "Unnamed"
         peripherals[peripheral.identifier] = peripheral
+        let isNew = devices[peripheral.identifier] == nil
         var device = devices[peripheral.identifier] ?? Device(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
         device.name = name
         device.rssi = RSSI.intValue
         devices[peripheral.identifier] = device
+        if relayAll && isNew && running { toggle(peripheral.identifier) }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
