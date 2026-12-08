@@ -201,8 +201,16 @@ private final class ClientSession: @unchecked Sendable {
         client.cleanSession = true
         client.autoReconnect = false
         client.enableSSL = config.useTls
+        if config.useTls {
+            // The server name, for SNI and for checking the certificate's host name: the client's TLS
+            // socket sets neither by itself, and the broker refuses a handshake without SNI.
+            client.sslSettings = [kCFStreamSSLPeerName as String: config.host as NSString]
+        }
         client.inflightWindowSize = 16
         client.messageQueueSize = 1024
+        // Milliseconds before the client sends an unacknowledged publish again on the same connection.
+        // Beyond the drain loop's stall timeout (20 s), which reconnects with a fresh client first.
+        client.deliverTimeout = 60_000
         client.delegateQueue = queue
         // CocoaMQTT's own log stays at its default level, warnings: its debug output includes payloads.
         installCallbacks()

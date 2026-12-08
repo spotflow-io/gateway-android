@@ -16,6 +16,9 @@ Phase 1 of the [design](docs/design.md#10-delivery-plan): the gateway core and a
 `PeripheralBridge`), with a demo app. The managed gateway (the library scans and connects by itself) and
 background relaying are later phases.
 
+Verified on hardware: the demo app on an iPhone 7 (iOS 15.8) relays a TI CC35xx board running the Device SDK
+BLE sample, in device-key mode, to Spotflow's production broker.
+
 ## Adding the library
 
 Requires iOS 15.1 or newer. In Xcode, add the package `https://github.com/spotflow-io/gateway-ios`, or in
@@ -27,7 +30,8 @@ Requires iOS 15.1 or newer. In Xcode, add the package `https://github.com/spotfl
 .product(name: "SpotflowBleGateway", package: "gateway-ios"),
 ```
 
-Its only dependency is [CocoaMQTT](https://github.com/emqx/CocoaMQTT). The app declares
+Its only dependency is [CocoaMQTT](https://github.com/emqx/CocoaMQTT), 2.3.x: 2.4 drops the connection when the
+broker's CONNACK carries an Assigned Client Identifier, which the Spotflow broker sends. The app declares
 `NSBluetoothAlwaysUsageDescription` for its own Bluetooth use; the library needs nothing more.
 
 ## Quick start
@@ -99,7 +103,13 @@ swift test --no-parallel
 xcodebuild test -scheme SpotflowBleGateway -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
-The tests port the Android library's suites, against fake links, uplinks and a manual clock.
+The tests port the Android library's suites, against fake links, uplinks, a manual clock and a scripted MQTT
+broker. `SPOTFLOW_BROKER_TESTS=1 swift test` also checks TLS and MQTT against Spotflow's production broker.
+
+Xcode 27 runs apps only on iOS 17 and newer. To try the demo on an older iPhone (the library supports iOS 15.1),
+build it with Xcode 26's command-line tools (`DEVELOPER_DIR=/Applications/Xcode-26.app/Contents/Developer`), which
+work on macOS 27 even though the Xcode 26 app does not open there, and install it with a device tool such as
+`pymobiledevice3 apps install`.
 
 ## License
 

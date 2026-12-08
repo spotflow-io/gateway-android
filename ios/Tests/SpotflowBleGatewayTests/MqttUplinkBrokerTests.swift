@@ -29,6 +29,19 @@ import Testing
         #expect(!uplink.isConnected)
     }
 
+    /// The Spotflow broker puts an Assigned Client Identifier into its CONNACK even though the client
+    /// supplied one. CocoaMQTT 2.4 drops such a connection; the gateway must accept it.
+    @Test func aBrokerThatAssignsTheClientIdentifierIsAccepted() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        broker.assignClientIdentifier("device-1")
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        #expect(uplink.isConnected)
+        try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1]))
+        await uplink.disconnect()
+    }
+
     @Test func aRejectedKeyIsAnAuthError() async throws {
         let broker = try ScriptedBroker()
         defer { broker.stop() }
@@ -183,6 +196,19 @@ import Testing
         await #expect(throws: UplinkDisconnectedError.self) {
             try await uplink(broker).publish(topic: SpotflowTopics.ingest, payload: Data([1]))
         }
+    }
+
+    /// Against Spotflow's production broker, over TLS: a made-up key must get the broker's answer (bad
+    /// credentials), which proves TLS (with SNI) and MQTT work end to end. Needs the network, so it runs
+    /// only with SPOTFLOW_BROKER_TESTS=1.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPOTFLOW_BROKER_TESTS"] == "1"))
+    func theProductionBrokerAnswersOverTls() async throws {
+        let uplink = MqttUplink(
+            deviceID: "ios-gateway-test",
+            credentials: StaticIngestKey("not-a-real-key"),
+            config: MqttConfig(endpoint: .production)
+        )
+        await #expect(throws: MqttAuthError.self) { try await uplink.connect() }
     }
 
     @Test func anUnreachableBrokerFailsToConnect() async throws {

@@ -46,6 +46,7 @@ final class DemoModel: NSObject, ObservableObject {
     override init() {
         super.init()
         SpotflowLog.minLevel = .debug
+        MQTTLog.installIfRequested()
         central = CBCentralManager(delegate: self, queue: .main)
     }
 

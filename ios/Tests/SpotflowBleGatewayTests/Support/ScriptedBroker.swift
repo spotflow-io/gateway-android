@@ -33,6 +33,7 @@ final class ScriptedBroker: @unchecked Sendable {
 
     // Script.
     private var connAckReason: UInt8 = 0
+    private var assignedClientID: String?
     private var publishAnswer: PublishAnswer = .ack
     private var subAckReason: UInt8 = 1
 
@@ -69,6 +70,8 @@ final class ScriptedBroker: @unchecked Sendable {
     // MARK: - Script
 
     func answerConnect(with reason: UInt8) { locked { connAckReason = reason } }
+    /// Puts an Assigned Client Identifier into the CONNACK, as the Spotflow broker does.
+    func assignClientIdentifier(_ id: String) { locked { assignedClientID = id } }
     func answerPublishes(with answer: PublishAnswer) { locked { publishAnswer = answer } }
     func answerSubscribes(with reason: UInt8) { locked { subAckReason = reason } }
 
@@ -161,11 +164,12 @@ final class ScriptedBroker: @unchecked Sendable {
             }
             let username = connectFlags & 0x80 != 0 ? reader.string() : nil
             let password = connectFlags & 0x40 != 0 ? String(decoding: reader.binary(), as: UTF8.self) : nil
-            let reason = locked { () -> UInt8 in
+            let (reason, assigned) = locked { () -> (UInt8, String?) in
                 connects.append(Connect(clientID: clientID, username: username, password: password, cleanStart: connectFlags & 0x02 != 0))
-                return connAckReason
+                return (connAckReason, assignedClientID)
             }
-            send(0x20, [0, reason, 0])
+            let properties = assigned.map { [0x12] + Self.string($0) } ?? []
+            send(0x20, [0, reason, UInt8(properties.count)] + properties)
             if reason >= 0x80 { queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.closeConnection() } }
         case 3: // PUBLISH
             let qos = (flags >> 1) & 0x03

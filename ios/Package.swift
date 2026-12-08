@@ -9,7 +9,9 @@ let package = Package(
         .library(name: "SpotflowBleGateway", targets: ["SpotflowBleGateway"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/emqx/CocoaMQTT.git", from: "2.4.2"),
+        // 2.3.x: 2.4 drops a connection whose CONNACK carries an Assigned Client Identifier although the
+        // client supplied one, which the Spotflow broker sends (MqttUplinkBrokerTests pins it).
+        .package(url: "https://github.com/emqx/CocoaMQTT.git", "2.3.0"..<"2.4.0"),
         .package(url: "https://github.com/pointfreeco/swift-concurrency-extras.git", from: "1.3.0"),
     ],
     targets: [

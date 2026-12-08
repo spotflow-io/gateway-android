@@ -114,8 +114,6 @@ struct GatewaySession: Sendable {
         // Completed once the TX stream is on: the device acknowledges OTA commands over it.
         let streaming = Deferred<Void>()
 
-        let connection = self.connection
-        let diagnostics = self.diagnostics
         let artifactServer = artifacts.flatMap { cache -> ArtifactServer? in
             guard ota else { return nil }
             return ArtifactServer(cache: cache, deviceID: deviceID, send: { try await connection.sendArtifactResponse($0) }) { transfer in

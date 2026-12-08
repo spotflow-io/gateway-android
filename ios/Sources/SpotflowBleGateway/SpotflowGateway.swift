@@ -86,39 +86,38 @@ public final class SpotflowGateway: @unchecked Sendable {
         self.clock = clock
         self.deviceKeyQueueID = deviceKeyQueueID
         let store = MessageStore.acquire(directory: options.storageDirectory ?? Self.defaultStorageDirectory, maxBytes: options.flashBufferBytes)
-        buffers = BufferPool(store: store, ramMaxBytes: options.ramBufferBytes, flashMaxBytes: options.flashBufferBytes) {
+        let pool = BufferPool(store: store, ramMaxBytes: options.ramBufferBytes, flashMaxBytes: options.flashBufferBytes) {
             MessageStore.release(store)
         }
+        buffers = pool
         artifacts = options.otaEnabled
             ? ArtifactCache(root: platform.artifactDirectory, downloader: platform.artifactDownloader, maxArtifactBytes: options.otaMaxArtifactBytes)
             : nil
-        let buffers = self.buffers
-        links = CloudLinkRegistry(scope: scope, clock: clock) { deviceID, diagnostics, credential in
+        let registry = CloudLinkRegistry(scope: scope, clock: clock) { deviceID, diagnostics, credential in
             let queueID = credential?.queueID ?? MessageStore.suppliedKeyQueue(deviceID)
             return CloudLink(
                 deviceID: deviceID,
-                buffer: try buffers.open(queueID),
+                buffer: try pool.open(queueID),
                 uplink: platform.createUplink(deviceID: deviceID, credential: credential),
                 diagnostics: diagnostics,
                 online: platform.online,
                 clock: clock
             )
         }
-
-        let links = self.links!
+        links = registry
         platform.start(
             onBluetoothOff: { [weak self] in self?.handleBluetoothOff() },
-            onBackground: { links.persistAll() }
+            onBackground: { registry.persistAll() }
         )
         // Upload buffers left on disk by an earlier run (e.g. the app was killed during an outage) even if
         // those devices never come back. This runs once right away (which is also what opens the flash
         // store, here rather than on the thread that created the gateway) and again whenever a gateway
         // that was shut down hands its data over: a restarted gateway overlaps with the previous one.
-        let handoffs = buffers.handoffs
+        let handoffs = pool.handoffs
         let recoverStored = deviceKeyQueueID == nil
         scope.spawn {
             for await _ in handoffs.updates() {
-                Self.recoverStoredBuffers(buffers, links, recoverStored)
+                Self.recoverStoredBuffers(pool, registry, recoverStored)
             }
         }
     }

@@ -7,6 +7,9 @@ options:
 packages:
   SpotflowBleGateway:
     path: ../..
+  CocoaMQTT:
+    url: https://github.com/emqx/CocoaMQTT.git
+    from: 2.3.0
 targets:
   GatewayDemo:
     type: application
@@ -14,6 +17,8 @@ targets:
     sources: [GatewayDemo]
     dependencies:
       - package: SpotflowBleGateway
+      # Only for routing the MQTT client's log (MQTTLog.swift).
+      - package: CocoaMQTT
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.spotflow.gateway.demo

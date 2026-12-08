@@ -223,9 +223,9 @@ final class LinkConnection: BleConnection, @unchecked Sendable {
                     result.fail(error)
                 }
             }
-            let linkDown = self.linkDown
+            let down = self.linkDown
             let settled = try await withTimeout(milliseconds: timeout, clock: clock) {
-                try await firstCompleted(result, linkDown)
+                try await firstCompleted(result, down)
             }
             if linkLost { throw IllegalStateError("device disconnected during \(what)") }
             switch settled {
@@ -313,9 +313,9 @@ final class LinkConnection: BleConnection, @unchecked Sendable {
                     stopping.fail(error)
                 }
             }
-            let linkDown = self.linkDown
+            let down = self.linkDown
             let stopped = try? await withTimeout(milliseconds: Self.stopStreamingTimeoutMilliseconds, clock: clock) {
-                try await firstCompleted(stopping, linkDown) && !stopping.isFailed
+                try await firstCompleted(stopping, down) && !stopping.isFailed
             }
             if stopped != true { Log.w(Self.category, "could not turn the TX stream off before detaching") }
         }
