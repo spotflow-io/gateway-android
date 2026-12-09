@@ -19,6 +19,8 @@
 @implementation RNSpotflowGateway {
   SpotflowGatewayBridge *_gateway;
   dispatch_queue_t _queue;
+  /// Set by `invalidate`; read and written on `_queue` only.
+  BOOL _invalidated;
 }
 
 RCT_EXPORT_MODULE(SpotflowGateway)
@@ -36,13 +38,31 @@ RCT_EXPORT_MODULE(SpotflowGateway)
     __weak RNSpotflowGateway *weakSelf = self;
     _gateway = [[SpotflowGatewayBridge alloc]
         initWithEmitLinkRequest:^(NSDictionary *value) {
-          [weakSelf emitOnLinkRequest:value];
+          [weakSelf emitOnQueue:^(RNSpotflowGateway *module) {
+            [module emitOnLinkRequest:value];
+          }];
         }
         emitAttachmentState:^(NSDictionary *value) {
-          [weakSelf emitOnAttachmentState:value];
+          [weakSelf emitOnQueue:^(RNSpotflowGateway *module) {
+            [module emitOnAttachmentState:value];
+          }];
         }];
   }
   return self;
+}
+
+/// Emits on the method queue, and not once the module is invalidated: React Native tears the JS side of
+/// the module down right after `invalidate`, which runs on this queue, and the gateway emits from any
+/// thread.
+- (void)emitOnQueue:(void (^)(RNSpotflowGateway *module))emit
+{
+  __weak RNSpotflowGateway *weakSelf = self;
+  dispatch_async(_queue, ^{
+    RNSpotflowGateway *module = weakSelf;
+    if (module != nil && !module->_invalidated) {
+      emit(module);
+    }
+  });
 }
 
 - (dispatch_queue_t)methodQueue
@@ -164,6 +184,7 @@ static void (^rejecter(RCTPromiseRejectBlock reject))(NSString *, NSString *, NS
 /// The gateway itself stays, with its buffers.
 - (void)invalidate
 {
+  _invalidated = YES;
   [_gateway invalidate];
 }
 
