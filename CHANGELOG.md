@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+The repository is now `spotflow-io/mobile-gateway` (formerly `gateway-android`), with the gateway for
+Android in `android/`, for iOS in `ios/`, and for React Native in `react-native/`. The Android library is
+unchanged.
+
+### Added
+
+- **The iOS library** (`SpotflowBleGateway`, Swift): a port of the Android gateway's core and attach mode
+  (`SpotflowGateway`, `PeripheralBridge`), with a demo app. It is a Swift package, whose manifest is at the
+  root of the repository; the `v*` tags version it together with the Android library, from 0.5.0.
+- **React Native on iOS** (npm `0.2.0`): `@spotflow/react-native-ble-gateway` runs the Swift gateway as a
+  TurboModule. Apps that link their pods statically declare
+  `pod 'MqttCocoaAsyncSocket', :modular_headers => true` in `ios/Podfile`. `isSupported` says whether the
+  gateway runs on the platform. The `react-native-ble-manager` driver serves links on iOS.
+
+### Changed
+
+- The npm packages are released from `react-native-v*` tags (`release-npm.yml`), no longer with the `v*`
+  releases of the native libraries.
+
 ## 0.4.3
 
 The Android library is unchanged. Both npm packages are `0.1.1`. 0.4.2 was tagged, but its release

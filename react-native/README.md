@@ -38,20 +38,21 @@ provides the React Native Gradle plugin and codegen. Its unit tests run there to
 
 ## Publishing
 
-The gateway's Kotlin sources ship inside `@spotflow/react-native-ble-gateway`, and the app compiles them
-with the module. Its dependencies come from Maven Central and Google, so apps such as SimpleLink Connect
-install both packages from npm and need no Maven repository for the gateway.
+The gateway's Kotlin and Swift sources ship inside `@spotflow/react-native-ble-gateway`, and the app compiles
+them with the module. Their dependencies come from Maven Central and Google on Android and from CocoaPods on
+iOS, so apps such as SimpleLink Connect install both packages from npm and need no other repository for the
+gateway.
 
 GitHub Actions stages both packages with [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/),
 without npm tokens. The staging jobs upload tarballs built and tested by CI without running package
 code or scripts. The versions go live only after an npm maintainer reviews and approves them with 2FA.
 
-|                 | Alpha                                         | Stable                         |
-| --------------- | --------------------------------------------- | ------------------------------ |
-| Built by        | CI, for same-repository pull requests          | `release.yml`, for a `v*` tag  |
-| Staged by       | **Stage npm alpha**, run from `main`          | `release.yml`, automatically   |
-| npm dist-tag    | `alpha`                                       | `latest`                       |
-| Version         | `0.1.0-alpha.<pr>.<ci-run>.<attempt>`         | `0.1.0`                        |
+|                 | Alpha                                         | Stable                                         |
+| --------------- | --------------------------------------------- | ---------------------------------------------- |
+| Built by        | CI, for same-repository pull requests         | `release-npm.yml`, for a `react-native-v*` tag |
+| Staged by       | **Stage npm alpha**, run from `main`          | `release-npm.yml`, automatically               |
+| npm dist-tag    | `alpha`                                       | `latest`                                       |
+| Version         | `0.1.0-alpha.<pr>.<ci-run>.<attempt>`         | `0.1.0`                                        |
 
 For either workflow, open **Staged Packages** on npmjs.com after CI succeeds and approve the bridge
 (`@spotflow/react-native-ble-gateway`) before the BLE Manager driver. Alternatively, use the stage IDs
@@ -65,7 +66,7 @@ from the job log with `pnpm stage view <stage-id>` and `pnpm stage approve <stag
    number and full SHA of the commit you reviewed. For example, for PR #8:
 
    ```sh
-   gh workflow run publish-alpha.yml --repo spotflow-io/gateway-android --ref main \
+   gh workflow run publish-alpha.yml --repo spotflow-io/mobile-gateway --ref main \
      -f pr=8 -f head_sha='<reviewed-commit-sha>'
    ```
 
@@ -80,13 +81,15 @@ the exact bridge alpha. To publish a newer alpha, push to the PR or re-run all j
 
 ### Stable releases
 
-1. Update `spotflowVersion` in `android/gradle.properties`. Bump the npm package versions in their
-   manifests when their contents change, and refresh the lockfile (`pnpm install --lockfile-only
+The npm packages have versions of their own, apart from the native libraries' `v*` releases.
+
+1. Bump the npm package versions in their manifests when their contents change, including a change of
+   the native gateways they bundle, and refresh the lockfile (`pnpm install --lockfile-only
    --ignore-scripts --ignore-pnpmfile`). The driver's workspace peer range is converted to a registry
    semver range when packed.
-2. Merge, then tag the merged commit `v<spotflowVersion>`. `release.yml` tests and packs both packages,
-   attaches the tarballs to the GitHub Release, and stages them on npm with the `latest` dist-tag.
-   Android demo APK signing is optional and does not block npm staging.
+2. Merge, then tag the merged commit `react-native-v<version>`, with the version in
+   `packages/ble-gateway/package.json`. `release-npm.yml` tests and packs both packages, attaches the
+   tarballs to a GitHub Release, and stages them on npm with the `latest` dist-tag.
 
 If only one upload succeeds, check **Staged Packages** before retrying. Don't restage a version that's
 already staged or live. A maintainer can stage just the missing tarball from the GitHub Release with
@@ -94,18 +97,20 @@ already staged or live. A maintainer can stage just the missing tarball from the
 
 ### One-time setup
 
-1. **GitHub** (a repository admin): protect `main` (required reviews) and `v*` tags (restricted
-   creation, no updates or deletions). Create two environments, before anything uses them: a workflow
+1. **GitHub** (a repository admin): protect `main` (required reviews) and the `v*` and `react-native-v*`
+   tags (restricted creation, no updates or deletions). Create two environments, before anything uses them: a workflow
    that names a missing environment creates it without these rules.
    - `npm-alpha`, with deployment branches limited to `main`;
-   - `npm-release`, with deployment tags limited to `v*`.
+   - `npm-release`, with deployment tags limited to `react-native-v*`.
    These environments restrict which Git refs can reach each job, not which versions or dist-tags
    npm accepts. One shared environment would have to admit both kinds of refs.
 
 2. **npm** (an `@spotflow` owner): in each package's **Settings → Trusted publishing**, add two GitHub
-   Actions publishers for `spotflow-io/gateway-android`: workflow `publish-alpha.yml` with environment
-   `npm-alpha`, and workflow `release.yml` with environment `npm-release`. Leave **Allow npm publish**
+   Actions publishers for `spotflow-io/mobile-gateway`: workflow `publish-alpha.yml` with environment
+   `npm-alpha`, and workflow `release-npm.yml` with environment `npm-release`. Leave **Allow npm publish**
    and **Allow npm dist-tag** off; the workflows only need `npm stage publish`. Set up each publisher
-   shortly before its first run so it can be validated within npm's two-day window.
+   shortly before its first run so it can be validated within npm's two-day window. Remove the
+   publishers for `spotflow-io/gateway-android`, the repository's name until December 2026, and its
+   `release.yml`.
 3. **npm**: once both publishers have worked, set each package's **Publishing access** to require 2FA
    and disallow tokens.

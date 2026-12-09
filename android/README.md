@@ -22,7 +22,9 @@ layer scan and connect — and their BLE devices show up in Spotflow.
 | --- | --- |
 | `spotflow-ble-gateway` | The reusable library (`io.spotflow.ble`), published as an AAR. |
 | `app` | A reference gateway app that uses the library. |
-| `react-native/` | npm packages: the gateway as a React Native module, and its `react-native-ble-manager` driver ([README](../react-native/README.md)). |
+
+The rest of the repository holds the same gateway for [iOS](../ios/README.md) and, as npm packages, for
+[React Native](../react-native/README.md).
 
 ### Demo app
 
@@ -638,12 +640,12 @@ builds the demo APK — on every push to `main` and every pull request. Dependab
 updates; a few are held back on purpose, each with its reason in `.github/dependabot.yml` and
 `gradle/libs.versions.toml`.
 
-**Releasing:** set `spotflowVersion` in `android/gradle.properties` (the one version of the library and the demo;
-the demo's version code is derived from it), commit, and tag that commit `v<version>`. The tag runs
-`.github/workflows/release.yml`, which refuses to continue if the tag and `spotflowVersion` disagree, then
-tests and publishes the AAR, its Maven repository and both npm tarballs as a GitHub Release,
-and stages the npm packages for maintainer approval. A separate job adds the signed demo APK if signing
-is configured. Pull requests can also get staged npm alphas; see
+**Releasing:** set `spotflowVersion` in `android/gradle.properties` (the one version of the Android and iOS
+libraries and the demo; the demo's version code is derived from it), commit, and tag that commit
+`v<version>`. The tag runs `.github/workflows/release.yml`, which refuses to continue if the tag and
+`spotflowVersion` disagree, then tests the libraries and publishes the AAR and its Maven repository as a
+GitHub Release; the tag is also the Swift package's version. A separate job adds the signed demo APK if
+signing is configured. The npm packages have tags and versions of their own; see
 [Publishing](../react-native/README.md#publishing).
 
 ### Signing
@@ -656,7 +658,7 @@ builds are signed with the runner's debug key. With the key, debug and release b
 identically, so every APK CI builds from `main` can update the previous one. Without it, local debug
 builds use your machine's debug key and local release builds are unsigned. The release workflow omits the
 APK unless all four signing secrets are configured. Missing or failing APK signing does not block the
-library release or npm staging.
+library release.
 
 ## Testing
 
