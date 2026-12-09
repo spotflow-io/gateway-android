@@ -78,7 +78,7 @@ the exact bridge alpha. To publish a newer alpha, push to the PR or re-run all j
 
 ### Stable releases
 
-1. Update `spotflowVersion` in the root `gradle.properties`. Bump the npm package versions in their
+1. Update `spotflowVersion` in `android/gradle.properties`. Bump the npm package versions in their
    manifests when their contents change, and refresh the lockfile (`pnpm install --lockfile-only
    --ignore-scripts --ignore-pnpmfile`). The driver's workspace peer range is converted to a registry
    semver range when packed.

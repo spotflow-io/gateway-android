@@ -98,7 +98,7 @@ publishing {
                     license {
                         // The same licence as the Spotflow Device SDK; see LICENSE.md in the repository.
                         name.set("Business Source License 1.1")
-                        url.set("https://github.com/spotflow-io/gateway-android/blob/main/LICENSE.md")
+                        url.set("https://github.com/spotflow-io/mobile-gateway/blob/main/LICENSE.md")
                         distribution.set("repo")
                     }
                 }

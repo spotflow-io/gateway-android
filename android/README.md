@@ -12,7 +12,7 @@ The goal is drop-in integration for hardware vendors who already ship an Android
 smart thermostat): add the library, hand it the connections the app already holds — or let its managed
 layer scan and connect — and their BLE devices show up in Spotflow.
 
-> **Download:** each [GitHub Release](../../releases) (published automatically on every `v*` tag) attaches
+> **Download:** each [GitHub Release](https://github.com/spotflow-io/mobile-gateway/releases) (published automatically on every `v*` tag) attaches
 > the demo **APK** (sideload to try the gateway) and the library, as a **Maven repository zip** (the way
 > to add it to an app, see [Adding the library](#adding-the-library)) and as a bare `.aar`.
 
@@ -22,7 +22,7 @@ layer scan and connect — and their BLE devices show up in Spotflow.
 | --- | --- |
 | `spotflow-ble-gateway` | The reusable library (`io.spotflow.ble`), published as an AAR. |
 | `app` | A reference gateway app that uses the library. |
-| `react-native/` | npm packages: the gateway as a React Native module, and its `react-native-ble-manager` driver ([README](react-native/README.md)). |
+| `react-native/` | npm packages: the gateway as a React Native module, and its `react-native-ble-manager` driver ([README](../react-native/README.md)). |
 
 ### Demo app
 
@@ -280,7 +280,7 @@ android {
 ```
 
 R8 / ProGuard rules come with the library (CI builds the demo shrunk by R8 to check them). Coming from
-0.1.x? See the migration notes in [CHANGELOG.md](CHANGELOG.md).
+0.1.x? See the migration notes in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Quick start
 
@@ -302,7 +302,7 @@ For apps whose BLE library keeps the `BluetoothGatt` to itself (e.g. a React Nat
 without response, enabling and disabling notifications, and the disconnect — and attach it. The gateway
 keeps the Spotflow protocol and the cloud side; the host keeps permissions, discovery, connecting, MTU
 negotiation, reconnecting and its operation queue. React Native apps on `react-native-ble-manager` can use
-the [React Native packages](react-native/README.md) instead of writing the link.
+the [React Native packages](../react-native/README.md) instead of writing the link.
 
 Use `GattProfile.SERVICE` as the UUID in your BLE library's scan filter. If you already scan broadly,
 `GattProfile.advertisesService(scanResult)` checks whether an Android scan result lists the UUID. A
@@ -621,8 +621,8 @@ Runtime notes:
 ## Building
 
 Requires **JDK 17** and the **Android SDK** (the library compiles against API 35, the demo against 36;
-`minSdk 26`). Point Gradle at the SDK via a
-`local.properties` with `sdk.dir=/path/to/Android/sdk` (or the `ANDROID_HOME` env var).
+`minSdk 26`). The Gradle project is this directory, `android/`: run the commands below from it. Point Gradle
+at the SDK via a `local.properties` with `sdk.dir=/path/to/Android/sdk` (or the `ANDROID_HOME` env var).
 
 ```bash
 ./gradlew :spotflow-ble-gateway:testDebugUnitTest   # run the library unit tests (no device needed)
@@ -638,13 +638,13 @@ builds the demo APK — on every push to `main` and every pull request. Dependab
 updates; a few are held back on purpose, each with its reason in `.github/dependabot.yml` and
 `gradle/libs.versions.toml`.
 
-**Releasing:** set `spotflowVersion` in `gradle.properties` (the one version of the library and the demo;
+**Releasing:** set `spotflowVersion` in `android/gradle.properties` (the one version of the library and the demo;
 the demo's version code is derived from it), commit, and tag that commit `v<version>`. The tag runs
 `.github/workflows/release.yml`, which refuses to continue if the tag and `spotflowVersion` disagree, then
 tests and publishes the AAR, its Maven repository and both npm tarballs as a GitHub Release,
 and stages the npm packages for maintainer approval. A separate job adds the signed demo APK if signing
 is configured. Pull requests can also get staged npm alphas; see
-[Publishing](react-native/README.md#publishing).
+[Publishing](../react-native/README.md#publishing).
 
 ### Signing
 
@@ -723,7 +723,7 @@ library release or npm staging.
 
 ## License
 
-[Business Source License 1.1](LICENSE.md), on the same terms as the Spotflow Device SDK: the software may
+[Business Source License 1.1](../LICENSE.md), on the same terms as the Spotflow Device SDK: the software may
 be used, copied, modified and distributed for the purpose of interacting with the Spotflow Platform; any
 other use needs written consent from Spotflow, s.r.o. Each version changes to Apache 2.0 four years after
 it is published.
