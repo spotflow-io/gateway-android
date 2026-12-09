@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import SpotflowBleGateway
 
-/// `HTTPArtifactDownloader` against a local HTTP server.
-@Suite struct HTTPArtifactDownloaderTests {
+/// `HTTPArtifactDownloader` against a local HTTP server. Serialized like the broker tests: starting a
+/// server blocks a thread, which tests running alongside need on a runner with few cores.
+@Suite(.serialized) struct HTTPArtifactDownloaderTests {
     let server: ScriptedHTTPServer
     let target = temporaryDirectory().appendingPathComponent("artifact")
     let downloader: HTTPArtifactDownloader = {

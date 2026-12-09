@@ -75,7 +75,11 @@ final class ScriptedHTTPServer: @unchecked Sendable {
                     return self.responses.isEmpty ? nil : self.responses.removeFirst()
                 }
                 let response = answer?(head) ?? Data("HTTP/1.1 500 Unscripted\r\nContent-Length: 0\r\n\r\n".utf8)
-                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+                // Closed a little later: a client that loses the connection at once may drop the part of a
+                // cut-off body it has not handed over yet, and a resume would then have nothing to resume.
+                connection.send(content: response, completion: .contentProcessed { [queue = self.queue] _ in
+                    queue.asyncAfter(deadline: .now() + 0.2) { connection.cancel() }
+                })
             } else if complete || error != nil {
                 connection.cancel()
             } else {
