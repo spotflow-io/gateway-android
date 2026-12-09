@@ -1,0 +1,10 @@
+.DS_Store
+.idea/
+xcuserdata/
+DerivedData/
+*.xcuserstate
+
+# Swift Package Manager, for the iOS package (Package.swift)
+/.build
+/.swiftpm
+/Packages
