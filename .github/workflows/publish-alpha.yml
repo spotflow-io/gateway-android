@@ -23,7 +23,7 @@ permissions:
 jobs:
   preflight:
     name: Identify reviewed alpha artifact
-    if: github.repository == 'spotflow-io/gateway-android' && github.ref == 'refs/heads/main'
+    if: github.repository == 'spotflow-io/mobile-gateway' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
