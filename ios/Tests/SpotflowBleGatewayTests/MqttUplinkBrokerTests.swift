@@ -105,6 +105,23 @@ import Testing
         await uplink.disconnect()
     }
 
+    /// The client itself refuses a message over the broker's Maximum Packet Size. That is about the
+    /// message, which the drain loop then drops after a few tries; a lost connection would never be.
+    @Test func aMessageOverTheBrokersLimitIsRefused() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        broker.announceMaximumPacketSize(1024)
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        await #expect(throws: UplinkRefusedError.self) {
+            try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data(count: 2048))
+        }
+        #expect(uplink.isConnected)
+        try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1]))
+        #expect(broker.receivedPublishes.map(\.payload) == [Data([1])])
+        await uplink.disconnect()
+    }
+
     @Test func aBrokerThatObjectsByDisconnectingRejectsThePublish() async throws {
         let broker = try ScriptedBroker()
         defer { broker.stop() }

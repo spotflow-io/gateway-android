@@ -37,6 +37,8 @@ final class ScriptedBroker: @unchecked Sendable {
     private var assignedClientID: String? = "assigned-by-broker"
     private var publishAnswer: PublishAnswer = .ack
     private var subAckReason: UInt8 = 1
+    /// The Maximum Packet Size the CONNACK announces, if any.
+    private var maximumPacketSize: UInt32?
 
     // Record.
     private var connects: [Connect] = []
@@ -76,6 +78,7 @@ final class ScriptedBroker: @unchecked Sendable {
     func assignClientIdentifier(_ id: String?) { locked { assignedClientID = id } }
     func answerPublishes(with answer: PublishAnswer) { locked { publishAnswer = answer } }
     func answerSubscribes(with reason: UInt8) { locked { subAckReason = reason } }
+    func announceMaximumPacketSize(_ bytes: UInt32) { locked { maximumPacketSize = bytes } }
 
     var receivedConnects: [Connect] { locked { connects } }
     var receivedPublishes: [Publish] { locked { publishes } }
@@ -166,12 +169,13 @@ final class ScriptedBroker: @unchecked Sendable {
             }
             let username = connectFlags & 0x80 != 0 ? reader.string() : nil
             let password = connectFlags & 0x40 != 0 ? String(decoding: reader.binary(), as: UTF8.self) : nil
-            let (reason, assigned) = locked { () -> (UInt8, String?) in
+            let (reason, assigned, maximumPacketSize) = locked { () -> (UInt8, String?, UInt32?) in
                 connects.append(Connect(clientID: clientID, username: username, password: password, cleanStart: connectFlags & 0x02 != 0))
-                return (connAckReason, assignedClientID)
+                return (connAckReason, assignedClientID, self.maximumPacketSize)
             }
             var properties: [UInt8] = []
             if clientID.isEmpty, reason < 0x80, let assigned { properties = [0x12] + Self.string(assigned) }
+            if let maximumPacketSize { properties += [0x27] + Self.u16(UInt16(maximumPacketSize >> 16)) + Self.u16(UInt16(maximumPacketSize & 0xFFFF)) }
             send(0x20, [0, reason, UInt8(properties.count)] + properties)
             if reason >= 0x80 { queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.closeConnection() } }
         case 3: // PUBLISH

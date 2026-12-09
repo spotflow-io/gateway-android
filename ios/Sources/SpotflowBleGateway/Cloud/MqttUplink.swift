@@ -25,6 +25,9 @@ final class MqttUplink: Uplink, @unchecked Sendable {
     /// How long a connection attempt (TCP, TLS and CONNACK) may take.
     private static let connectTimeoutSeconds: TimeInterval = 30
 
+    /// How long the broker may take to answer a SUBSCRIBE or UNSUBSCRIBE.
+    private static let answerTimeoutSeconds: TimeInterval = 30
+
     private let deviceID: String
     private let credentials: any CredentialsProvider
     private let config: MqttConfig
@@ -72,13 +75,13 @@ final class MqttUplink: Uplink, @unchecked Sendable {
         let session = try readySession()
         // Before the SUBACK: the broker may hold the subscription even if the answer never arrives.
         lock.withLock { otaMayBeHeld = true }
-        try await session.subscribe(SpotflowTopics.otaCommands)
+        try await session.subscribe(SpotflowTopics.otaCommands, timeout: Self.answerTimeoutSeconds)
         session.otaSubscribed = true
     }
 
     func unsubscribeOta() async throws {
         let session = try readySession()
-        try await session.unsubscribe(SpotflowTopics.otaCommands)
+        try await session.unsubscribe(SpotflowTopics.otaCommands, timeout: Self.answerTimeoutSeconds)
         session.otaSubscribed = false
         lock.withLock { otaMayBeHeld = false }
     }
@@ -176,6 +179,10 @@ private final class ClientSession: @unchecked Sendable {
     private let lock = Lock()
 
     private var readyFlag = false
+    /// Set once the client has started connecting: from then on it reports a disconnect in the end.
+    private var started = false
+    /// Set once the connection has ended: nothing registered after that would ever be answered.
+    private var lostFlag = false
     private var otaSubscribedFlag = false
     private var publishes: [UInt16: Deferred<Void>] = [:]
     private var subscriptions: [String: Deferred<Void>] = [:]
@@ -185,9 +192,6 @@ private final class ClientSession: @unchecked Sendable {
 
     /// Completes with the CONNACK.
     private let connected = Deferred<Void>()
-
-    /// Completes when the connection ends; true if the broker ended it in protest.
-    let lost = Deferred<Bool>()
 
     /// Completes once the client has disconnected, or never connected.
     let disconnected = Deferred<Void>()
@@ -207,7 +211,8 @@ private final class ClientSession: @unchecked Sendable {
         client.inflightWindowSize = 16
         client.messageQueueSize = 1024
         client.delegateQueue = queue
-        // CocoaMQTT's own log stays at its default level, warnings: its debug output includes payloads.
+        // CocoaMQTT's own log stays at its default level, warnings: its debug output includes payloads and
+        // the CONNECT packet with the ingest key. The level is process-wide, so the host app can change it.
         installCallbacks()
     }
 
@@ -227,47 +232,70 @@ private final class ClientSession: @unchecked Sendable {
 
     func connect(ingestKey: String, timeout: TimeInterval) async throws {
         client.password = ingestKey
-        guard client.connect(timeout: timeout) else {
+        let started = lock.withLock {
+            self.started = client.connect(timeout: timeout)
+            return self.started
+        }
+        guard started else {
             disconnected.complete(())
             throw MqttConnectError(description: "MQTT connection could not be started")
         }
         // The client's timeout covers the socket only: a broker that never answers is given up on here.
-        let connected = self.connected
-        let answered: Void? = try await withTimeout(milliseconds: Int64(timeout * 1000), clock: SystemClock()) {
-            try await connected.value()
-        }
-        guard answered != nil else { throw MqttConnectError(description: "MQTT connection timed out") }
-        try await subscribe(SpotflowTopics.desiredConfiguration)
+        try await within(timeout, "MQTT connection timed out") { try await $0.connected.value() }
+        try await subscribe(SpotflowTopics.desiredConfiguration, timeout: timeout)
         ready = true
     }
 
-    /// Subscribes to [topic] at QoS 1. Throws `MqttConnectError` if the connection is lost meanwhile or
-    /// the broker refuses.
-    func subscribe(_ topic: String) async throws {
+    /// Subscribes to [topic] at QoS 1. Throws `MqttConnectError` if the connection is lost meanwhile, the
+    /// broker refuses, or no answer comes within [timeout] seconds.
+    func subscribe(_ topic: String, timeout: TimeInterval) async throws {
         let answer = Deferred<Void>()
-        lock.withLock { subscriptions[topic] = answer }
-        guard !lost.isCompleted else { throw MqttConnectError(description: "MQTT connection lost before subscribing") }
+        try register("subscribing") { subscriptions[topic] = answer }
+        // The client sends nothing for a subscription it cannot make: the timeout covers that too.
         client.subscribe(topic, qos: .qos1)
-        try await answer.value()
+        try await within(timeout, "no answer to the subscription to '\(topic)'") { _ in try await answer.value() }
     }
 
-    func unsubscribe(_ topic: String) async throws {
+    func unsubscribe(_ topic: String, timeout: TimeInterval) async throws {
         let answer = Deferred<Void>()
-        lock.withLock { unsubscriptions[topic] = answer }
-        guard !lost.isCompleted else { throw MqttConnectError(description: "MQTT connection lost before unsubscribing") }
+        try register("unsubscribing") { unsubscriptions[topic] = answer }
         client.unsubscribe(topic)
-        try await answer.value()
+        try await within(timeout, "no answer to the unsubscription from '\(topic)'") { _ in try await answer.value() }
+    }
+
+    /// Runs [store] under the lock, unless the connection has ended: then nothing would answer.
+    private func register(_ what: String, _ store: () -> Void) throws {
+        try lock.withLock {
+            guard !lostFlag else { throw MqttConnectError(description: "MQTT connection lost before \(what)") }
+            store()
+        }
+    }
+
+    /// Waits for [operation] at most [timeout] seconds; throws `MqttConnectError` with [message] then.
+    private func within(_ timeout: TimeInterval, _ message: String, _ operation: @escaping @Sendable (ClientSession) async throws -> Void) async throws {
+        let answered: Void? = try await withTimeout(milliseconds: Int64(timeout * 1000), clock: SystemClock()) { [self] in
+            try await operation(self)
+        }
+        guard answered != nil else { throw MqttConnectError(description: message) }
     }
 
     func publish(topic: String, payload: Data) -> Deferred<Void> {
         let acknowledged = Deferred<Void>()
         // Under the lock, so the acknowledgement (handled on the delegate queue, which takes it too)
-        // cannot arrive before the publish is registered.
+        // cannot arrive before the publish is registered, and a lost connection cannot be missed.
         lock.withLock {
+            guard !lostFlag else {
+                acknowledged.fail(UplinkDisconnectedError(description: "MQTT connection lost", rejectedByBroker: false))
+                return
+            }
             let message = CocoaMQTT5Message(topic: topic, payload: [UInt8](payload), qos: .qos1)
             let id = client.publish(message, properties: MqttPublishProperties())
             if id > 0 {
                 publishes[UInt16(id)] = acknowledged
+            } else if readyFlag && client.connState == .connected {
+                // Refused by the client itself, over a live connection: by the broker's limits (e.g. its
+                // Maximum Packet Size), which a retry won't change. Counted against the message.
+                acknowledged.fail(UplinkRefusedError(description: "MQTT client refused the publish (over the broker's limits)"))
             } else {
                 acknowledged.fail(UplinkDisconnectedError(description: "MQTT client refused the publish", rejectedByBroker: false))
             }
@@ -277,11 +305,16 @@ private final class ClientSession: @unchecked Sendable {
 
     /// Stops using this client and makes sure it ends up disconnected.
     func discard() {
-        ready = false
-        if client.connState == .disconnected {
-            disconnected.complete(())
-        } else {
+        let started = lock.withLock { () -> Bool in
+            readyFlag = false
+            return self.started
+        }
+        // A client that has started connecting reports its disconnect in the end, also when its state does
+        // not say "connecting" yet (the client updates it asynchronously).
+        if started && !disconnected.isCompleted {
             client.disconnect()
+        } else {
+            disconnected.complete(())
         }
     }
 
@@ -371,6 +404,7 @@ private final class ClientSession: @unchecked Sendable {
         let (wasReady, pending, reason) = lock.withLock { () -> (Bool, [Deferred<Void>], CocoaMQTTDISCONNECTReasonCode?) in
             let wasReady = readyFlag
             readyFlag = false
+            lostFlag = true
             let pending = Array(publishes.values) + Array(subscriptions.values) + Array(unsubscriptions.values)
             publishes.removeAll()
             subscriptions.removeAll()
@@ -378,7 +412,6 @@ private final class ClientSession: @unchecked Sendable {
             return (wasReady, pending, brokerReason)
         }
         let rejected = reason != nil && !Self.isBrokersOwnReason(reason)
-        lost.complete(rejected)
         let name = reason.map { reasonName($0.rawValue) } ?? error.map(describe) ?? "connection closed"
         connected.fail(MqttConnectError(description: "MQTT connection failed (\(name))"))
         for answer in pending {
