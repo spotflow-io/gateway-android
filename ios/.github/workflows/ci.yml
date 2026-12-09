@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Show the toolchain
+        run: xcodebuild -version && swift --version
+
+      - name: Build and test on macOS
+        run: swift test --no-parallel
+
+      - name: Test on the iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -scheme SpotflowBleGateway \
+            -destination "platform=iOS Simulator,name=$(xcrun simctl list devices available iPhone -j | ruby -rjson -e 'puts JSON.parse(STDIN.read)["devices"].values.flatten.map { |d| d["name"] }.grep(/^iPhone/).first')" \
+            -skipPackagePluginValidation \
+            | tail -n 60
+
+      - name: Check the public API against the last release
+        run: |
+          last=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          if [ -z "$last" ]; then echo "No release yet: nothing to compare with."; exit 0; fi
+          swift package diagnose-api-breaking-changes "$last"
+
+  demo:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build the demo app
+        working-directory: Examples/GatewayDemo
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild build \
+            -project GatewayDemo.xcodeproj \
+            -scheme GatewayDemo \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -n 40
