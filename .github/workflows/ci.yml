@@ -102,14 +102,23 @@ jobs:
       - name: Build and test on macOS
         run: swift test --no-parallel
 
+      # The full log is thousands of lines: show its end, and every issue the tests recorded when they fail.
       - name: Test on the iOS Simulator
         run: |
-          set -o pipefail
+          log="$RUNNER_TEMP/ios-simulator-tests.log"
+          status=0
           xcodebuild test \
             -scheme SpotflowBleGateway \
             -destination "platform=iOS Simulator,name=$(xcrun simctl list devices available iPhone -j | ruby -rjson -e 'puts JSON.parse(STDIN.read)["devices"].values.flatten.map { |d| d["name"] }.grep(/^iPhone/).first')" \
             -skipPackagePluginValidation \
-            | tail -n 60
+            > "$log" 2>&1 || status=$?
+          tail -n 60 "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::group::Issues the tests recorded"
+            grep -E "recorded an issue|failed after|✘" "$log" | head -n 300 || true
+            echo "::endgroup::"
+          fi
+          exit "$status"
 
       # Earlier v* tags released the Android library only: compare with the last one that has the package.
       - name: Check the public API against the last release
