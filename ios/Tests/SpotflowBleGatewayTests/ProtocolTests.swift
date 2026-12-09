@@ -300,7 +300,9 @@ func randomBytes(_ count: Int, seed: UInt64) -> Data {
     @Test func responsesEchoTheIDsWithTheResponseBitSet() {
         let header = ArtifactProtocol.Header(operation: ArtifactProtocol.opRead, transferID: 0xA1B2_C3D4, requestID: 0x0102_0304)
         let block = ArtifactProtocol.block(header, offset: 0x10000, data: Data([9, 8, 7]))
-        #expect(block == Data([0x82] + le32(0xA1B2_C3D4) + le32(0x0102_0304) + [0] + le32(0x10000) + [9, 8, 7]))
+        let ids: [UInt8] = [0x82] + le32(0xA1B2_C3D4) + le32(0x0102_0304)
+        let payload: [UInt8] = [0] + le32(0x10000) + [9, 8, 7]
+        #expect(block == Data(ids + payload))
 
         let opened = ArtifactProtocol.opened(ArtifactProtocol.Header(operation: ArtifactProtocol.opOpen, transferID: 0xA1B2_C3D4, requestID: 0x0102_0304), size: 0xFFFF_FFFF)
         #expect(opened.count == 14)
