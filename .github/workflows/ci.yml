@@ -84,6 +84,68 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+  # The Swift package (Package.swift at the root, sources in ios/).
+  ios:
+    name: iOS library
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Show the toolchain
+        run: xcodebuild -version && swift --version
+
+      - name: Build and test on macOS
+        run: swift test --no-parallel
+
+      - name: Test on the iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -scheme SpotflowBleGateway \
+            -destination "platform=iOS Simulator,name=$(xcrun simctl list devices available iPhone -j | ruby -rjson -e 'puts JSON.parse(STDIN.read)["devices"].values.flatten.map { |d| d["name"] }.grep(/^iPhone/).first')" \
+            -skipPackagePluginValidation \
+            | tail -n 60
+
+      # Earlier v* tags released the Android library only: compare with the last one that has the package.
+      - name: Check the public API against the last release
+        run: |
+          last=""
+          for tag in $(git tag --list 'v*' --sort=-v:refname); do
+            if git cat-file -e "$tag:Package.swift" 2>/dev/null; then last=$tag; break; fi
+          done
+          if [ -z "$last" ]; then echo "No release of the Swift package yet: nothing to compare with."; exit 0; fi
+          swift package diagnose-api-breaking-changes "$last"
+
+  ios-demo:
+    name: iOS demo app
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build the demo app
+        working-directory: ios/Examples/GatewayDemo
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild build \
+            -project GatewayDemo.xcodeproj \
+            -scheme GatewayDemo \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -n 40
+
   # Test and pack both npm packages. The Kotlin bridge itself builds only inside a React Native app.
   react-native:
     name: React Native packages

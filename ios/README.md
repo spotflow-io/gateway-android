@@ -6,7 +6,7 @@ with the BLE transport enabled and relays their diagnostics (logs, metrics, core
 Spotflow cloud over MQTT, buffering them through network outages. It speaks version 1.1 of the Spotflow BLE
 protocol, over-the-air (OTA) firmware updates included.
 
-It is the iOS counterpart of the [Android BLE gateway](https://github.com/spotflow-io/gateway-android), with the
+It is the iOS counterpart of the [Android BLE gateway](../android/README.md), with the
 same model and the same behavior; [docs/design.md](docs/design.md) explains how one maps to the other and where
 iOS differs.
 
@@ -21,14 +21,17 @@ BLE sample, in device-key mode, to Spotflow's production broker.
 
 ## Adding the library
 
-Requires iOS 15.1 or newer. In Xcode, add the package `https://github.com/spotflow-io/gateway-ios`, or in
+Requires iOS 15.1 or newer. In Xcode, add the package `https://github.com/spotflow-io/mobile-gateway`, or in
 `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/spotflow-io/gateway-ios", from: "0.1.0"),
+.package(url: "https://github.com/spotflow-io/mobile-gateway", from: "0.5.0"),
 // target dependency:
-.product(name: "SpotflowBleGateway", package: "gateway-ios"),
+.product(name: "SpotflowBleGateway", package: "mobile-gateway"),
 ```
+
+The repository's `v*` tags version the Android and iOS libraries together; 0.5.0 is the first with iOS. The
+package manifest is at the root of the repository, the sources in `ios/`.
 
 Its only dependency is [CocoaMQTT](https://github.com/emqx/CocoaMQTT). The app declares
 `NSBluetoothAlwaysUsageDescription` for its own Bluetooth use; the library needs nothing more.
@@ -86,7 +89,7 @@ Where iOS differs from Android:
 Xcode project with [XcodeGen](https://github.com/yonaskolb/XcodeGen), then run it on an iPhone:
 
 ```sh
-cd Examples/GatewayDemo
+cd ios/Examples/GatewayDemo
 DEVELOPMENT_TEAM=<your team ID> xcodegen generate
 open GatewayDemo.xcodeproj
 ```
@@ -94,7 +97,7 @@ open GatewayDemo.xcodeproj
 ## Development
 
 Builds, tests and debugging run on macOS (the package also builds for macOS so that `swift test` runs on the
-Mac); CI uses GitHub's macOS runners.
+Mac); CI uses GitHub's macOS runners. Run these from the repository root, where `Package.swift` is:
 
 ```sh
 swift build
@@ -112,4 +115,4 @@ work on macOS 27 even though the Xcode 26 app does not open there, and install i
 
 ## License
 
-Business Source License 1.1, on the same terms as the Spotflow Device SDK and the Android gateway.
+[Business Source License 1.1](../LICENSE.md), on the same terms as the Spotflow Device SDK and the Android gateway.

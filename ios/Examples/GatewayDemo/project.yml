@@ -6,7 +6,7 @@ options:
     iOS: "15.1"
 packages:
   SpotflowBleGateway:
-    path: ../..
+    path: ../../..
   CocoaMQTT:
     url: https://github.com/emqx/CocoaMQTT.git
     from: 2.4.2
