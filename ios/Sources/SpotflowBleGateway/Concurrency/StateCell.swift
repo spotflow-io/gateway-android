@@ -25,15 +25,17 @@ final class StateCell<Value: Sendable>: @unchecked Sendable {
 
     /// Changes the value under the lock, then wakes whoever waits for it.
     func update(_ change: (inout Value) -> Void) {
-        let (value, woken, streams) = lock.withLock { () -> (Value, [Waiter], [AsyncStream<Value>.Continuation]) in
+        let (value, woken) = lock.withLock { () -> (Value, [Waiter]) in
             change(&stored)
             let value = stored
             let woken = waiters.filter { $0.value.matches(value) }
             for id in woken.keys { waiters.removeValue(forKey: id) }
-            return (value, Array(woken.values), Array(subscribers.values))
+            // Under the lock, so that concurrent updates reach subscribers in the order they were made: a
+            // stream that keeps only the newest value must end with the current one. Yielding never blocks.
+            for stream in subscribers.values { stream.yield(value) }
+            return (value, Array(woken.values))
         }
         for waiter in woken { waiter.continuation.resume(returning: value) }
-        for stream in streams { stream.yield(value) }
     }
 
     /// Sets [newValue] only if the current value [matches]; returns whether it did.
