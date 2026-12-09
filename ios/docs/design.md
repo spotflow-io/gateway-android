@@ -1,6 +1,6 @@
 # Design: Spotflow BLE gateway for iOS
 
-Status: draft, key decisions made 2026-12-08 (§2.1) · Reference implementation: [`gateway-android`](https://github.com/spotflow-io/gateway-android)
+Status: draft, key decisions made 2026-12-08, D3 revised 2026-12-09 (§2.1) · Reference implementation: [`android/`](../../android/README.md)
 (`spotflow-ble-gateway` 0.1.x, React Native packages 0.1.1) · First consumer on iOS: SimpleLink Connect.
 
 ## 1. Goals
@@ -37,8 +37,8 @@ Non-goals for the first release:
 | Flash buffer | System SQLite, with the same schema and semantics as `MessageStore`. |
 | Device-key queue IDs | HMAC-SHA256 (CryptoKit) under a random key kept in the Keychain (`…ThisDeviceOnly`). |
 | Peripheral identity | `CBPeripheral.identifier` (UUID) replaces the Bluetooth MAC address everywhere. The Swift API calls it `peripheralID: UUID`. In JS it stays `address`, as an upper-case UUID string. |
-| React Native | The **same npm packages** gain an iOS TurboModule (ObjC++ shim plus Swift). It implements the **unchanged** codegen spec `NativeSpotflowGateway.ts` and compiles the Swift core from sources shipped in the package, as Android does. The packages move to a **new repository** that pins both native libraries (§6.5). |
-| Distribution | Native apps get a Swift package from this repository. React Native apps get the npm packages (podspec inside, sources vendored). The library is not published to CocoaPods trunk, which went read-only on 2 Dec 2026. |
+| React Native | The **same npm packages** gain an iOS TurboModule (ObjC++ shim plus Swift). It implements the **unchanged** codegen spec `NativeSpotflowGateway.ts` and compiles the Swift core from sources shipped in the package, as Android does. The packages stay in this repository, next to both native libraries (§6.5). |
+| Distribution | Native apps get a Swift package from this repository (`spotflow-io/mobile-gateway`, manifest at the root). React Native apps get the npm packages (podspec inside, sources vendored). The library is not published to CocoaPods trunk, which went read-only on 2 Dec 2026. |
 | Build hosts | **macOS only.** Development and debugging run on a MacBook reached over the tailnet; GitHub Actions uses macOS runners. Linux builds are not supported. |
 | BLE library gaps on iOS | **No patches to `react-native-ble-manager`** for the first release (OTA off). Write flow control is needed only for OTA, and upstream PR #1462 already fixes it. Error, disconnect, and MTU differences are handled in our driver (§6.4). |
 
@@ -50,7 +50,7 @@ Decided on 2026-12-08:
 | --- | --- | --- |
 | D1 | Weaker MQTT guarantees on iOS | **Accepted.** iOS acks cloud-to-device messages on arrival and uses a clean session. Recovery relies on the cloud resending desired configuration on connect and OTA on subscribe (§5.6). Follow-up: the platform team records this resend behavior as a contract. |
 | D2 | MQTT client | **CocoaMQTT** (`CocoaMQTT5`). Its configuration is verified by tests, not by a separate spike (§5.6). |
-| D3 | Where the React Native packages live | **A new repository** (working name `spotflow-io/gateway-react-native`). It pins `gateway-android` and `gateway-ios` and vendors both native sources into the npm packages (§6.5). |
+| D3 | Where the React Native packages live | **One repository for every platform**: `gateway-android` became `spotflow-io/mobile-gateway`, with `android/`, `ios/` and `react-native/`. The npm packages vendor both native sources from it (§6.5). Revised on 2026-12-09; the first plan was a separate React Native repository pinning both native ones as submodules. |
 | D4 | Identity in the Swift API | **`peripheralID: UUID`**; JS keeps `address`. |
 | D5 | Build hosts | **macOS only**: the tailnet MacBook for development and debugging, macOS runners in CI (§8.4). No Linux support. |
 | D6 | First-release scope | **Attach mode in Swift and the React Native iOS module.** SimpleLink Connect runs foreground only with OTA off. Managed mode, background relaying, and OTA through React Native come later (§10). |
@@ -497,7 +497,7 @@ codes (`E_INVALID_OPTIONS`, `E_GATEWAY`, `E_NOT_CONFIGURED`, `E_INVALID_ADDRESS`
 
 ### 6.2 The iOS module
 
-New files in `packages/ble-gateway/` of the React Native repository (§6.5):
+New files in `react-native/packages/ble-gateway/` (§6.5):
 
 | File | Role |
 | --- | --- |
@@ -582,40 +582,37 @@ an optional fast path once the JS route works.
   autolinking installs the podspec from `node_modules` (`:path`), which still works. The one
   dependency, CocoaMQTT, resolves to versions already on trunk. Releases after the freeze would need
   RN's `spm_dependency` helper, which RN 0.81 has.
-**A new repository for the React Native packages** (D3). Working name:
-`spotflow-io/gateway-react-native`.
+**One repository for every platform** (D3): `spotflow-io/mobile-gateway`, formerly `gateway-android`.
 
 ```
-gateway-react-native/
-  native/gateway-android/   git submodule, pinned to a release tag
-  native/gateway-ios/       git submodule, pinned to a release tag
-  packages/ble-gateway/                (android/, ios/, src/, podspec)
-  packages/ble-gateway-ble-manager/
-  example/                  minimal RN 0.81 app: builds both platforms in CI
-  scripts/  bundle-android.mjs  bundle-ios.mjs  pack-release.sh  prepare-alpha.mjs  copy-license.mjs
-  LICENSE.md                (same BUSL terms as the native repositories)
+mobile-gateway/
+  android/            the Gradle project: the library and its demo app
+  ios/                the Swift sources, tests, demo app and this design
+  Package.swift       the Swift package, at the root because SwiftPM only finds it there
+  react-native/       the npm packages and their scripts
+    packages/ble-gateway/                (android/, ios/, src/, podspec)
+    packages/ble-gateway-ble-manager/
+  docs/  LICENSE.md  CHANGELOG.md
 ```
 
-- **Moving out of `gateway-android`.** `react-native/` moves with its history (`git filter-repo
-  --subdirectory-filter react-native`). The npm package names stay the same. The `repository` fields
-  point to the new repository, and `gateway-android`'s README links there instead of to `react-native/`.
-- **Pinning.** Submodules pin exact native commits, which a PR diff shows when they change. Dependabot
-  can propose updates to them. The npm package records which native versions it bundles. A bump that
-  changes behavior links to the native release notes.
-- **Bundling.** `bundle-android.mjs` keeps its current job: it runs Gradle in
-  `native/gateway-android` to resolve the POM dependencies and copies the Kotlin sources. It needs JDK
-  17 and the Android SDK. `bundle-ios.mjs` copies `native/gateway-ios/Sources/SpotflowBleGateway/**`
-  into `ios/gateway/`. `prepack` runs both, then `build`.
+- **Moving in.** `gateway-android` moved into `android/`; `gateway-ios`, which never had a remote, joined
+  under `ios/` with its history. The npm package names stay the same; their `repository` fields point here.
+- **Bundling.** `bundle-android.mjs` runs Gradle in `android/` to resolve the POM dependencies and copies
+  the Kotlin sources. It needs JDK 17 and the Android SDK. `bundle-ios.mjs` copies
+  `ios/Sources/SpotflowBleGateway/**` into `ios/gateway/`. `prepack` runs both, then `build`. The npm
+  packages always bundle the native sources of the same commit, so no pinning is needed.
 - **CI.**
-  - Ubuntu: typecheck, the TS tests, and the Android bundle plus example build.
-  - macOS runner: the iOS bundle, `pod install`, and `xcodebuild` of the example for the simulator,
-    once with static libraries and once with `use_frameworks! :linkage => :static` (Expo apps use both).
-- **Publishing.** Copy `publish-alpha.yml` and the npm part of `release.yml` from `gateway-android`. Then
-  update npm trusted publishing for both packages to the new repository's workflows and environments
-  (`npm-alpha`, `npm-release`), and remove the old publishers. The flow stays the same: maintainers
-  approve staged packages with 2FA. `gateway-android`'s `release.yml` stops packing npm tarballs.
-- **Versioning.** The npm version moves independently of the native libraries. A single npm version
-  covers both platforms.
+  - Ubuntu: the Android library, typecheck, the TS tests, and both bundles in the npm pack.
+  - macOS runners: `swift test`, the tests on the iOS Simulator, and the iOS demo app.
+  - Not yet: an example React Native app built for the simulator, once with static libraries and once
+    with `use_frameworks! :linkage => :static` (Expo apps use both).
+- **Versioning.** SwiftPM only resolves plain semver tags, which the Android releases already used, so
+  the `v*` tags version the Android and iOS libraries together (`release.yml`), from 0.5.0. The npm
+  version moves independently: `react-native-v*` tags release it (`release-npm.yml`). A single npm
+  version covers both platforms.
+- **Publishing.** The flow stays the same: maintainers approve staged packages with 2FA. npm trusted
+  publishing moves to this repository's name and to `release-npm.yml`, with the `npm-release`
+  environment admitting `react-native-v*` tags.
 
 ## 7. SimpleLink Connect on iOS
 
@@ -686,7 +683,7 @@ Status: proposed. It needs the Android maintainers' agreement.
 
 - **Development:** the MacBook on the tailnet, with Xcode and a test iPhone attached for hardware runs
   and debugging. Code can be edited anywhere. Builds, tests, and debugging run on the Mac, e.g.
-  `ssh <mac> 'cd gateway-ios && swift test'` over Tailscale, or Xcode directly.
+  `ssh <mac> 'cd mobile-gateway && swift test'` over Tailscale, or Xcode directly.
 - **Package platforms:** `.iOS("15.1")` plus `.macOS(.v13)`. The macOS platform exists so `swift test`
   runs on the Mac host, where CoreBluetooth, Network, and CocoaMQTT are all available. UIKit-only code
   (the background flush, §5.7) sits behind `#if canImport(UIKit)`. Linux is not supported and gets no
@@ -726,18 +723,15 @@ The first release is phases 0–2 (D6). Phases 3 and 4 follow later.
 
 | Phase | Scope | Done when |
 | --- | --- | --- |
-| 0 | `Package.swift` platforms (§8.4); CI on macOS runners; conformance fixtures; the platform team records the resend behavior as a contract (D1). | CI is green on an empty skeleton; fixtures pass in both repositories. |
+| 0 | `Package.swift` platforms (§8.4); CI on macOS runners; conformance fixtures; the platform team records the resend behavior as a contract (D1). | CI is green on an empty skeleton; fixtures pass for both libraries. |
 | 1 | The Swift core: protocol, transport, cloud (`MqttUplink` over CocoaMQTT), buffer, sessions, device keys, OTA, diagnostics. `PeripheralBridge`, plus a small SwiftUI demo for attach mode. | Ported suites green. The demo relays a TI CC2340 to the staging broker and passes the hardware checklist (§8.2). |
-| 2 | Create `gateway-react-native` and move the packages there with npm publishing (§6.5). Then the React Native iOS module, the JS changes, and the driver changes (§6.4 rows 3–5). | Android packages publish from the new repository unchanged. SimpleLink Connect relays on iOS with `{ ingestKeySource: 'device', otaEnabled: false }`. |
+| 2 | Bring the libraries into one repository (§6.5). Then the React Native iOS module, the JS changes, and the driver changes (§6.4 rows 3–5). | Android packages publish from the renamed repository unchanged. SimpleLink Connect relays on iOS with `{ ingestKeySource: 'device', otaEnabled: false }`. |
 | 3 (later) | `ManagedGateway`, background mode, state restoration. | A demo app relays with the screen locked, as described in §9. |
 | 4 (later) | OTA through React Native on iOS, once a `react-native-ble-manager` release includes PR #1462. | An OTA update completes and an interrupted one resumes, from SimpleLink Connect. |
 
-The repository move in phase 2 can start earlier, in parallel with phase 1. It does not depend on any
-Swift code.
-
 Rough size: about 6,500 lines of Swift in the core, including about 400 for concurrency helpers.
 About 6,000 lines of tests. About 700 lines in the React Native iOS module. As an order of magnitude for
-one engineer: phase 1 takes 5–7 weeks, phase 2 3–4 weeks including the repository move, and phase 3 3–4
+one engineer: phase 1 takes 5–7 weeks, phase 2 3–4 weeks including the repository changes, and phase 3 3–4
 weeks. The port of the virtual-time tests is the most uncertain part.
 
 ## 11. Risks and open questions
@@ -751,9 +745,9 @@ Risks:
 2. **CocoaMQTT behavior** (retry timer, storage, reason codes). Mitigation: the ported `ScriptedBroker`
    suite pins what we depend on, so an upgrade that changes it fails CI. Only `MqttUplink` imports the
    library.
-3. **Moving the npm packages to a new repository** breaks trusted publishing until npm is reconfigured,
-   and can strand in-flight alphas. Mitigation: move between releases, publish one alpha from the new
-   repository before removing the old publishers.
+3. **Renaming the repository and the npm release workflow** breaks trusted publishing until npm is
+   reconfigured, and can strand in-flight alphas. Mitigation: switch between releases, and publish one
+   alpha after the switch before removing the old publishers.
 4. **OTA through React Native depends on PR #1462 being released.** If it stalls, the fallback is a fork
    or a `patch-package` patch with the PR's change at that point, not before.
 5. **Pairing alert versus the 10 s timeout** (§5.5). This needs measuring on hardware.
@@ -765,7 +759,6 @@ Open questions:
 
 1. **Parity process** (§8.3): shared fixtures and the Android README as the spec. This needs the
    Android maintainers' agreement.
-2. **Name of the new React Native repository**; `gateway-react-native` is a placeholder.
-3. **Setup-read timeout on iOS:** 35 s, or a separate pairing allowance. To be settled on hardware.
-4. **Adding `pairingLost` to the shared native-module spec** (§6.3). It touches the Android module too;
+2. **Setup-read timeout on iOS:** 35 s, or a separate pairing allowance. To be settled on hardware.
+3. **Adding `pairingLost` to the shared native-module spec** (§6.3). It touches the Android module too;
    decide in phase 2.
