@@ -161,13 +161,12 @@ import Testing
         let mutex = AsyncMutex()
         let order = Locked<[Int]>([])
         try await mutex.acquire()
-        let tasks = (0..<3).map { index in
-            Task {
-                try await Task.sleep(nanoseconds: UInt64(index) * 10_000_000)
-                try await mutex.withLock { order.withLock { $0.append(index) } }
-            }
+        // Each waiter queues before the next one starts: tasks themselves start in no particular order.
+        var tasks: [Task<Void, any Error>] = []
+        for index in 0..<3 {
+            tasks.append(Task { try await mutex.withLock { order.withLock { $0.append(index) } } })
+            try await eventually("waiter \(index) queues") { mutex.waiterCount == index + 1 }
         }
-        try await Task.sleep(nanoseconds: 60_000_000)
         mutex.release()
         for task in tasks { try await task.value }
         #expect(order.current == [0, 1, 2])

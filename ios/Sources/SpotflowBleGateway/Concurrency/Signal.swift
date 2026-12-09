@@ -59,6 +59,11 @@ final class AsyncMutex: @unchecked Sendable {
 
     init() {}
 
+    /// How many are waiting for the lock.
+    var waiterCount: Int {
+        lock.withLock { waiters.count }
+    }
+
     func acquire() async throws {
         let id = lock.withLock { () -> UInt64 in
             nextID += 1
