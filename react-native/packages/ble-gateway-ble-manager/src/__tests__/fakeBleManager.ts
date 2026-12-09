@@ -1,6 +1,7 @@
 import type { BleManagerApi } from '../driver.ts';
 
 type ValueEvent = { peripheral: string; service: string; characteristic: string; value: number[] };
+type NotificationStateEvent = { peripheral: string; characteristic: string; isNotifying: boolean; domain?: string; code?: number };
 
 /**
  * Models the Android implementation of react-native-ble-manager 12.6–13.x (Peripheral.java): one command
@@ -12,10 +13,18 @@ type ValueEvent = { peripheral: string; service: string; characteristic: string;
 export class FakeBleManager implements BleManagerApi {
   /** GATT operations in the order they reached the stack. */
   readonly gatt: string[] = [];
-  /** Fails reads with this message (e.g. 'Error reading x status=5'). */
-  readFailure: string | undefined;
+  /**
+   * Fails reads with this: a message (e.g. `Error reading x status=5`), or a CoreBluetooth error as the
+   * iOS implementation passes it, `{ code, domain, message }`.
+   */
+  readFailure: unknown;
   /** Fails CCCD writes with this message. */
   cccdFailure: string | undefined;
+  /**
+   * Fails CCCD writes the way the iOS implementation can under the new architecture: it emits the failure
+   * as a notification state event, then settles the write's callback as if it had succeeded.
+   */
+  cccdFailureEvent: { domain: string; code: number } | undefined;
   /** Completes stack operations only when the test calls {@link completeStackOperation}. */
   holdStack = false;
   connected = true;
@@ -26,6 +35,7 @@ export class FakeBleManager implements BleManagerApi {
   private heldCompletion: (() => void) | undefined;
   private valueListeners: Array<(event: ValueEvent) => void> = [];
   private disconnectListeners: Array<(event: { peripheral: string }) => void> = [];
+  private stateListeners: Array<(event: NotificationStateEvent) => void> = [];
 
   read(peripheralId: string, _service: string, characteristic: string): Promise<number[]> {
     return this.command((resolve, reject) => {
@@ -64,16 +74,21 @@ export class FakeBleManager implements BleManagerApi {
   }
 
   startNotification(peripheralId: string, _service: string, characteristic: string): Promise<void> {
-    return this.cccd(peripheralId, `notify on ${characteristic}`);
+    return this.cccd(peripheralId, `notify on ${characteristic}`, characteristic);
   }
 
   stopNotification(peripheralId: string, _service: string, characteristic: string): Promise<void> {
-    return this.cccd(peripheralId, `notify off ${characteristic}`);
+    return this.cccd(peripheralId, `notify off ${characteristic}`, characteristic);
   }
 
   onDidUpdateValueForCharacteristic(callback: (event: ValueEvent) => void) {
     this.valueListeners.push(callback);
     return { remove: () => (this.valueListeners = this.valueListeners.filter((l) => l !== callback)) };
+  }
+
+  onDidUpdateNotificationStateFor(callback: (event: NotificationStateEvent) => void) {
+    this.stateListeners.push(callback);
+    return { remove: () => (this.stateListeners = this.stateListeners.filter((l) => l !== callback)) };
   }
 
   onDisconnectPeripheral(callback: (event: { peripheral: string }) => void) {
@@ -115,16 +130,24 @@ export class FakeBleManager implements BleManagerApi {
     this.busy = false;
   }
 
-  private cccd(peripheralId: string, what: string): Promise<void> {
+  private cccd(peripheralId: string, what: string, characteristic: string): Promise<void> {
     return this.command((resolve, reject) => {
       this.gatt.push(what);
-      this.stack(() => (this.cccdFailure ? reject(this.cccdFailure) : resolve()));
+      this.stack(() => {
+        if (this.cccdFailure) return reject(this.cccdFailure);
+        const failure = this.cccdFailureEvent;
+        if (failure) {
+          const event = { peripheral: peripheralId.toUpperCase(), characteristic, isNotifying: false, ...failure };
+          this.stateListeners.forEach((listener) => listener(event));
+        }
+        resolve();
+      });
     }, peripheralId);
   }
 
   /** A command whose callback settles when its stack operation completes. */
   private command<T>(
-    run: (resolve: (value: T) => void, reject: (reason: string) => void) => void,
+    run: (resolve: (value: T) => void, reject: (reason: unknown) => void) => void,
     _peripheralId: string,
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {

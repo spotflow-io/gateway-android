@@ -86,6 +86,46 @@ describe('BleManagerLink', () => {
     assert.equal(link.isDisconnected, false);
   });
 
+  it('passes the ATT status of a read that fails on iOS', async () => {
+    const { manager, link } = setUp();
+    manager.readFailure = { code: 15, domain: 'CBATTErrorDomain', message: 'Encryption is insufficient.' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; message: string }) => {
+      assert.equal(error.gattStatus, 15);
+      assert.equal(error.message, 'Encryption is insufficient.');
+      return true;
+    });
+
+    // A CoreBluetooth error that is not an ATT error has no status.
+    manager.readFailure = { code: 14, domain: 'CBErrorDomain', message: 'Peer removed pairing information' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number }) => error.gattStatus === undefined);
+    assert.equal(link.isDisconnected, false);
+  });
+
+  it('treats an iOS "Peripheral did disconnect" failure as a disconnect, signalled first', async () => {
+    const { manager, link } = setUp();
+    const events: string[] = [];
+    link.onDisconnect(() => events.push('disconnected'));
+    manager.readFailure = 'Peripheral did disconnect: AA:BB:CC:DD:EE:FF';
+    await link.read(DEVICE_ID).catch(() => events.push('failed'));
+    assert.deepEqual(events, ['disconnected', 'failed']);
+  });
+
+  it('rejects a CCCD write iOS reports as failed only in a notification state event', async () => {
+    const { manager, link } = setUp();
+    manager.cccdFailureEvent = { domain: 'CBATTErrorDomain', code: 5 };
+    const values: unknown[] = [];
+    await assert.rejects(
+      link.enableNotifications(TX, { onValue: (v) => values.push(v), onError: () => {} }),
+      (error: { gattStatus?: number }) => error.gattStatus === 5,
+    );
+    manager.notify({ peripheral: 'AA:BB:CC:DD:EE:FF', service: SERVICE, characteristic: TX.characteristic, value: [1] });
+    assert.equal(values.length, 0);
+
+    // The failure belongs to that write only.
+    manager.cccdFailureEvent = undefined;
+    await link.enableNotifications(TX, { onValue: (v) => values.push(v), onError: () => {} });
+  });
+
   it('delivers notifications from the enable call until the disable completes', async () => {
     const { manager, link } = setUp();
     const values: number[][] = [];

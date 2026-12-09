@@ -27,6 +27,16 @@ export interface BleManagerApi {
     callback: (event: { peripheral: string; service: string; characteristic: string; value: number[] }) => void,
   ): Subscription;
   onDisconnectPeripheral(callback: (event: { peripheral: string }) => void): Subscription;
+  /** iOS reports a failed CCCD write here, with the CoreBluetooth error's `domain` and `code`. */
+  onDidUpdateNotificationStateFor?(callback: (event: NotificationStateEvent) => void): Subscription;
+}
+
+interface NotificationStateEvent {
+  peripheral: string;
+  characteristic: string;
+  isNotifying: boolean;
+  domain?: string;
+  code?: number;
 }
 
 export interface BleManagerLinkOptions {
@@ -52,18 +62,31 @@ const MAX_FRAME_BYTES = 512;
 
 /**
  * Failure messages of `react-native-ble-manager` that mean the link is gone. "Disconnect called" fails the
- * operation in flight when the host itself calls `BleManager.disconnect()`.
+ * operation in flight when the host itself calls `BleManager.disconnect()` (Android); iOS fails pending
+ * operations with "Peripheral did disconnect".
  */
-const DISCONNECTED = /device disconnected|disconnect called|not connected|peripheral not found|gatt is null/i;
+const DISCONNECTED = /device disconnected|disconnect called|not connected|peripheral not found|gatt is null|peripheral did disconnect/i;
 
-/** A GATT status in a `react-native-ble-manager` error message, e.g. `... status=5`. */
+/** A GATT status in a `react-native-ble-manager` error message on Android, e.g. `... status=5`. */
 const GATT_STATUS = /status\s*=\s*(\d+)/i;
+
+/** The error domain of ATT errors on iOS; their codes are ATT status codes. */
+const ATT_ERROR_DOMAIN = 'CBATTErrorDomain';
 
 function linkError(message: string, gattStatus?: number): Error {
   return Object.assign(new Error(message), { name: 'BleLinkError', gattStatus });
 }
 
+/**
+ * A library failure as a link error. Android rejects with a message; iOS with a message or a CoreBluetooth
+ * error as `{ code, domain, message }`.
+ */
 function toError(failure: unknown): Error {
+  if (typeof failure === 'object' && failure !== null && !(failure instanceof Error)) {
+    const { message, domain, code } = failure as { message?: unknown; domain?: unknown; code?: unknown };
+    const text = typeof message === 'string' ? message : `${String(domain)} error ${String(code)}`;
+    return linkError(text, domain === ATT_ERROR_DOMAIN && typeof code === 'number' ? code : undefined);
+  }
   const message = typeof failure === 'string' ? failure : failure instanceof Error ? failure.message : String(failure);
   const status = GATT_STATUS.exec(message)?.[1];
   return linkError(message, status === undefined ? undefined : Number(status));
@@ -71,6 +94,11 @@ function toError(failure: unknown): Error {
 
 function key(peripheral: string, service: string, characteristic: string): string {
   return `${peripheral.toUpperCase()}|${service.toLowerCase()}|${characteristic.toLowerCase()}`;
+}
+
+/** iOS reports notification state by peripheral and characteristic only. */
+function cccdKey(peripheral: string, characteristic: string): string {
+  return `${peripheral.toUpperCase()}|${characteristic.toLowerCase()}`;
 }
 
 /**
@@ -81,6 +109,8 @@ export class BleManagerDriver {
   private readonly manager: BleManagerApi;
   private readonly live = new Map<string, Set<BleManagerLink>>();
   private readonly subscriptions = new Map<string, { link: BleManagerLink; listener: NotificationListener }>();
+  /** CCCD writes in progress, by {@link cccdKey}, with the failure iOS reported for them, if any. */
+  private readonly cccdWrites = new Map<string, Error | undefined>();
   private events: Subscription[] = [];
 
   constructor(manager: BleManagerApi) {
@@ -107,6 +137,23 @@ export class BleManagerDriver {
   unsubscribe(link: BleManagerLink, ref: GattRef): void {
     const k = key(link.address, ref.service, ref.characteristic);
     if (this.subscriptions.get(k)?.link === link) this.subscriptions.delete(k);
+  }
+
+  /**
+   * Runs `write`, a CCCD write the library may report as done although it failed: iOS reports the failure
+   * in a notification state event, which arrives before the write's callback.
+   * @internal
+   */
+  async watchCccd(link: BleManagerLink, ref: GattRef, write: () => Promise<void>): Promise<void> {
+    const k = cccdKey(link.address, ref.characteristic);
+    this.cccdWrites.set(k, undefined);
+    try {
+      await write();
+      const failure = this.cccdWrites.get(k);
+      if (failure) throw failure;
+    } finally {
+      this.cccdWrites.delete(k);
+    }
   }
 
   /** @internal */
@@ -141,6 +188,12 @@ export class BleManagerDriver {
         links && [...links].forEach((link) => link.markDisconnected());
       }),
     ];
+    const cccdEvents = this.manager.onDidUpdateNotificationStateFor?.((event) => {
+      const k = cccdKey(event.peripheral, event.characteristic);
+      if (event.isNotifying || event.code === undefined || !this.cccdWrites.has(k)) return;
+      this.cccdWrites.set(k, toError({ domain: event.domain, code: event.code }));
+    });
+    if (cccdEvents) this.events.push(cccdEvents);
   }
 }
 
@@ -225,7 +278,8 @@ export class BleManagerLink implements BleLink {
     // Before the CCCD write, so no early value is missed.
     this.driver.subscribe(this, ref, listener);
     try {
-      await this.run(() => this.manager.startNotification(this.peripheralId, ref.service, ref.characteristic));
+      await this.driver.watchCccd(this, ref, () =>
+        this.run(() => this.manager.startNotification(this.peripheralId, ref.service, ref.characteristic)));
     } catch (error) {
       this.driver.unsubscribe(this, ref);
       throw error;
