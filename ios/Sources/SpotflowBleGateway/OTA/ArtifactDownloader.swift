@@ -46,6 +46,8 @@ struct HTTPArtifactDownloader: ArtifactDownloader {
                 lastFailure = error
             }
         }
+        // A transfer cancelled during the last attempt fails like the others: say why.
+        try Task.checkCancellation()
         throw lastFailure ?? ArtifactDownloadError(.transientFailure, "download failed")
     }
 
@@ -59,6 +61,9 @@ struct HTTPArtifactDownloader: ArtifactDownloader {
             request.httpMethod = "GET"
             if Self.sameOrigin(url, origin) { request.setValue("OtaSecret \(secret)", forHTTPHeaderField: "Authorization") }
             if resumeFrom > 0 { request.setValue("bytes=\(resumeFrom)-", forHTTPHeaderField: "Range") }
+            // URLSession asks for compression and hands over decompressed bytes, while Content-Length and
+            // Range count compressed ones: ask for the bytes as stored, so sizes and offsets agree.
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
 
             let result = try await Transfer.run(request, target: target, resumeFrom: resumeFrom, maxBytes: maxBytes,
                                                 connectTimeout: connectTimeout)
@@ -207,8 +212,9 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
         already = append ? resumeFrom : 0
         declared = declaredLength
         total = already
-        if let declaredLength, already + declaredLength > maxBytes {
-            failure = ArtifactDownloadError(.tooLarge, "artifact of \(already + declaredLength) bytes")
+        // Not `already + declaredLength`: the server's length can be anything, and the sum would trap.
+        if let declaredLength, declaredLength > maxBytes - already {
+            failure = ArtifactDownloadError(.tooLarge, "artifact over \(maxBytes) bytes (\(declaredLength) bytes after the first \(already))")
             return .cancel
         }
         if !append { try? FileManager.default.removeItem(at: target) }

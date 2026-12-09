@@ -58,6 +58,8 @@ final class ArtifactCache: @unchecked Sendable {
     private var entries: [String: Entry] = [:]
     private var clock: Int64 = 0
     private var nextFile = 0
+    /// Set by `clear()`: the gateway is shutting down, and nothing more is downloaded.
+    private var cleared = false
     /// Deletes what earlier runs left in [root]; every download waits for it, on first use.
     private var prepared: Task<Void, Never>?
 
@@ -73,7 +75,9 @@ final class ArtifactCache: @unchecked Sendable {
     /// `ArtifactDownloadError` with the status for the device.
     func open(url: String, secret: String) async throws -> Artifact {
         let key = Self.key(url, secret)
-        let entry = lock.withLock { () -> Entry in
+        let entry = try lock.withLock { () -> Entry in
+            // A download started now would outlive the gateway, into a directory being deleted.
+            if cleared { throw ArtifactDownloadError(.transientFailure, "the gateway is shutting down") }
             clock += 1
             if let existing = entries[key], !existing.download.isFailed {
                 existing.lastUsed = clock
@@ -97,9 +101,10 @@ final class ArtifactCache: @unchecked Sendable {
         }
     }
 
-    /// Stops every download and deletes every artifact, in the background.
+    /// Stops every download and deletes every artifact, in the background. Later opens fail.
     func clear() {
         let stopped = lock.withLock { () -> [Entry] in
+            cleared = true
             defer { entries.removeAll() }
             return Array(entries.values)
         }
