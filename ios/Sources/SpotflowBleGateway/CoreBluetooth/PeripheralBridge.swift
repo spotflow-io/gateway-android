@@ -300,16 +300,49 @@ public final class PeripheralBridge: NSObject, CBPeripheralDelegate, @unchecked 
         delegate?.peripheralIsReady?(toSendWriteWithoutResponse: peripheral)
     }
 
-    // Every other delegate method goes straight to the app's delegate.
+    // Every other delegate method goes straight to the app's delegate. Implemented one by one rather than
+    // forwarded through the Objective-C runtime: CoreBluetooth checks which methods its delegate implements
+    // when the delegate is set, so a forwarded method would be missed if `delegate` was set later, or sent
+    // nowhere (an unrecognized selector) once the app's delegate was gone.
 
-    override public func responds(to aSelector: Selector!) -> Bool {
-        if super.responds(to: aSelector) { return true }
-        return (delegate as? NSObject)?.responds(to: aSelector) ?? false
+    public func peripheralDidUpdateName(_ peripheral: CBPeripheral) {
+        delegate?.peripheralDidUpdateName?(peripheral)
     }
 
-    override public func forwardingTarget(for aSelector: Selector!) -> Any? {
-        if let delegate = delegate as? NSObject, delegate.responds(to: aSelector) { return delegate }
-        return super.forwardingTarget(for: aSelector)
+    public func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        delegate?.peripheral?(peripheral, didModifyServices: invalidatedServices)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didReadRSSI: RSSI, error: error)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didDiscoverServices: error)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverIncludedServicesFor service: CBService, error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didDiscoverIncludedServicesFor: service, error: error)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didWriteValueFor: characteristic, error: error)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didDiscoverDescriptorsFor characteristic: CBCharacteristic, error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didDiscoverDescriptorsFor: characteristic, error: error)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor descriptor: CBDescriptor, error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didUpdateValueFor: descriptor, error: error)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didWriteValueFor descriptor: CBDescriptor, error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didWriteValueFor: descriptor, error: error)
+    }
+
+    public func peripheral(_ peripheral: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: (any Error)?) {
+        delegate?.peripheral?(peripheral, didOpen: channel, error: error)
     }
 }
 
