@@ -26,8 +26,10 @@ public struct GatewayOptions: Equatable, Sendable {
     /// large. 32 MiB by default.
     public var otaMaxArtifactBytes: Int64 = 32 << 20
 
-    /// Where the flash buffer is kept. Application Support/io.spotflow.ble by default; set it to a
-    /// directory in an App Group container to share the buffer with an app extension.
+    /// Where the flash buffer is kept. Application Support/io.spotflow.ble by default. Only one process
+    /// may use a directory: the buffer can't be shared with an app extension. Avoid App Group containers:
+    /// the buffer's database stays open, and iOS terminates a suspended app that holds a lock on a file in
+    /// a shared container.
     public var storageDirectory: URL?
 
     /// The defaults: Spotflow's production broker, a 1 MiB RAM and 49 MiB flash buffer, OTA on.

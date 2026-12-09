@@ -73,7 +73,8 @@ func centralManager(_ central: CBCentralManager, didDisconnectPeripheral periphe
 - **Options:** `GatewayOptions` sets the broker endpoint, the RAM (1 MiB) and flash (49 MiB) buffer sizes, OTA,
   the largest OTA artifact (32 MiB), and the storage directory.
 - **Logging:** to the unified log, subsystem `io.spotflow.ble`; see `SpotflowLog`. Ingest keys, URLs and OTA
-  secrets are never logged.
+  secrets are never logged. CocoaMQTT's own log is process-wide: at its debug level it prints every CONNECT
+  packet, ingest key included, so leave it at its default level (warnings) in builds you ship.
 
 Where iOS differs from Android:
 

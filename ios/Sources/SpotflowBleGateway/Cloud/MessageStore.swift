@@ -334,17 +334,25 @@ final class MessageStore: @unchecked Sendable {
         totals.withLock { $0 = (max(0, $0.bytes - bytes), max(0, $0.rows - rows)) }
     }
 
-    /// Recomputes the in-memory counters from the table (the source of truth).
+    /// Recomputes the in-memory counters from the table (the source of truth). If the table cannot be
+    /// read, the counters stay as they are: zeroed, they would hide data that is still on flash.
     private func resync(_ db: OpaquePointer) {
-        bytesByQueue.removeAll()
-        rowsByQueue.removeAll()
-        try? query(db, "SELECT device, SUM(len), COUNT(*) FROM q GROUP BY device", []) { row in
-            let rows = row.int(2)
-            bytesByQueue[row.text(0)] = row.int(1) + rows * rowOverheadBytes
-            rowsByQueue[row.text(0)] = rows
-            return true
+        var bytes: [String: Int64] = [:]
+        var rows: [String: Int64] = [:]
+        do {
+            try query(db, "SELECT device, SUM(len), COUNT(*) FROM q GROUP BY device", []) { row in
+                let count = row.int(2)
+                bytes[row.text(0)] = row.int(1) + count * rowOverheadBytes
+                rows[row.text(0)] = count
+                return true
+            }
+        } catch {
+            Log.w(Self.category, "cannot recount the flash buffer: \(describe(error))")
+            return
         }
-        totals.set((bytesByQueue.values.reduce(0, +), rowsByQueue.values.reduce(0, +)))
+        bytesByQueue = bytes
+        rowsByQueue = rows
+        totals.set((bytes.values.reduce(0, +), rows.values.reduce(0, +)))
     }
 
     // MARK: - SQLite helpers
