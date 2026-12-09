@@ -76,13 +76,14 @@ RCT_EXPORT_MODULE(SpotflowGateway)
   return std::make_shared<facebook::react::NativeSpotflowGatewaySpecJSI>(params);
 }
 
-/// Rejections carry the GATT status in `userInfo`, as on Android.
-static void (^rejecter(RCTPromiseRejectBlock reject))(NSString *, NSString *, NSNumber *)
+/// Rejections carry the GATT status in `userInfo`, as on Android, and whether the pairing was lost.
+static void (^rejecter(RCTPromiseRejectBlock reject))(NSString *, NSString *, NSNumber *, BOOL)
 {
-  return ^(NSString *code, NSString *message, NSNumber *gattStatus) {
-    NSError *error = gattStatus == nil
-        ? nil
-        : [NSError errorWithDomain:@"SpotflowGateway" code:0 userInfo:@{@"gattStatus" : gattStatus}];
+  return ^(NSString *code, NSString *message, NSNumber *gattStatus, BOOL pairingLost) {
+    NSMutableDictionary *info = [NSMutableDictionary new];
+    info[@"gattStatus"] = gattStatus;
+    if (pairingLost) info[@"pairingLost"] = @YES;
+    NSError *error = info.count == 0 ? nil : [NSError errorWithDomain:@"SpotflowGateway" code:0 userInfo:info];
     reject(code, message, error);
   };
 }
@@ -136,8 +137,13 @@ static void (^rejecter(RCTPromiseRejectBlock reject))(NSString *, NSString *, NS
             requestId:(double)requestId
               message:(NSString *)message
            gattStatus:(double)gattStatus
+          pairingLost:(BOOL)pairingLost
 {
-  [_gateway rejectRequest:(NSInteger)linkId requestId:(NSInteger)requestId message:message gattStatus:(NSInteger)gattStatus];
+  [_gateway rejectRequest:(NSInteger)linkId
+                requestId:(NSInteger)requestId
+                  message:message
+               gattStatus:(NSInteger)gattStatus
+              pairingLost:pairingLost];
 }
 
 - (void)pushNotification:(double)linkId seq:(double)seq value:(NSArray *)value
@@ -145,9 +151,12 @@ static void (^rejecter(RCTPromiseRejectBlock reject))(NSString *, NSString *, NS
   [_gateway pushNotification:(NSInteger)linkId seq:(NSInteger)seq value:value];
 }
 
-- (void)notificationError:(double)linkId message:(NSString *)message gattStatus:(double)gattStatus
+- (void)notificationError:(double)linkId
+                  message:(NSString *)message
+               gattStatus:(double)gattStatus
+              pairingLost:(BOOL)pairingLost
 {
-  [_gateway notificationError:(NSInteger)linkId message:message gattStatus:(NSInteger)gattStatus];
+  [_gateway notificationError:(NSInteger)linkId message:message gattStatus:(NSInteger)gattStatus pairingLost:pairingLost];
 }
 
 - (void)readDeviceId:(double)linkId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject

@@ -44,7 +44,9 @@ export type GatewayErrorCode =
 /**
  * Why a device is not (fully) relayed: how an attachment failed, or what keeps its cloud connection from
  * working. `CLOUD_UNREACHABLE` only appears as a `cloudError`; `PAIRING_REQUIRED` means the device needs an
- * encrypted link: pair (bond) the phone with it, then attach again.
+ * encrypted link: pair (bond) the phone with it, then attach again. On iOS, which pairs when the device
+ * asks for encryption, reconnect and accept the pairing request: iOS asks again only on a new connection.
+ * If the device was reset, iOS doesn't ask: forget the device in Settings › Bluetooth first.
  */
 export interface DeviceError {
   kind:

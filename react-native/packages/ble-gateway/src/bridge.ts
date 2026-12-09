@@ -8,6 +8,7 @@ import {
   GattProfile,
   gattStatusOf,
   messageOf,
+  pairingLostOf,
   type BleLink,
   type Bytes,
   type GattRef,
@@ -185,7 +186,7 @@ class Registration {
         if (!this.down) native.pushNotification(linkId, this.seq++, toArray(value));
       },
       onError: (error) => {
-        if (!this.down) native.notificationError(linkId, messageOf(error), gattStatusOf(error) ?? -1);
+        if (!this.down) native.notificationError(linkId, messageOf(error), gattStatusOf(error) ?? -1, pairingLostOf(error));
       },
     };
   }
@@ -203,7 +204,7 @@ class Registration {
       (error) => {
         // Some drivers include values in error messages. Only pass a status for credential reads.
         const message = request.characteristic === GattProfile.INGEST_KEY ? 'Ingest Key read failed' : messageOf(error);
-        this.native.rejectRequest(this.linkId, request.requestId, message, gattStatusOf(error) ?? -1);
+        this.native.rejectRequest(this.linkId, request.requestId, message, gattStatusOf(error) ?? -1, pairingLostOf(error));
       },
     );
   }
@@ -296,7 +297,7 @@ export class Bridge {
     if (registration) {
       registration.serve(request);
     } else {
-      this.native.rejectRequest(request.linkId, request.requestId, 'the link has disconnected', -1);
+      this.native.rejectRequest(request.linkId, request.requestId, 'the link has disconnected', -1, false);
     }
   }
 
@@ -334,12 +335,15 @@ function toArray(value: Bytes): number[] {
   return Array.isArray(value) ? (value as number[]) : Array.from(value);
 }
 
-/** Native rejections carry the GATT status in `userInfo`; surface it as a {@link BleLinkError}. */
+/**
+ * Native rejections carry the GATT status, and on iOS whether the pairing was lost, in `userInfo`;
+ * surface them as a {@link BleLinkError}.
+ */
 function asError(error: unknown): Error {
-  const info = (error as { userInfo?: { gattStatus?: unknown } } | null)?.userInfo;
+  const info = (error as { userInfo?: { gattStatus?: unknown; pairingLost?: unknown } } | null)?.userInfo;
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'E_BLE') {
-    return Object.assign(new BleLinkError(messageOf(error), gattStatusOf(info)), { code });
+    return Object.assign(new BleLinkError(messageOf(error), gattStatusOf(info), pairingLostOf(info)), { code });
   }
   return error instanceof Error ? error : new Error(messageOf(error));
 }

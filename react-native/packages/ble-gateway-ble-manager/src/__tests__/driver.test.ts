@@ -95,10 +95,34 @@ describe('BleManagerLink', () => {
       return true;
     });
 
-    // A CoreBluetooth error that is not an ATT error has no status.
-    manager.readFailure = { code: 14, domain: 'CBErrorDomain', message: 'Peer removed pairing information' };
-    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number }) => error.gattStatus === undefined);
+    // A CoreBluetooth error that is not an ATT error has no status, whatever its code.
+    manager.readFailure = { code: 15, domain: 'CBErrorDomain', message: 'Encryption timed out.' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; pairingLost?: boolean }) => {
+      assert.equal(error.gattStatus, undefined);
+      assert.equal(error.pairingLost, undefined);
+      return true;
+    });
     assert.equal(link.isDisconnected, false);
+  });
+
+  it('reports a pairing the device removed on iOS as lost', async () => {
+    const { manager, link } = setUp();
+    manager.readFailure = { code: 14, domain: 'CBErrorDomain', message: 'Peer removed pairing information' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; pairingLost?: boolean; message: string }) => {
+      assert.equal(error.pairingLost, true);
+      assert.equal(error.gattStatus, undefined);
+      assert.equal(error.message, 'Peer removed pairing information');
+      return true;
+    });
+    assert.equal(link.isDisconnected, false);
+
+    // Only CoreBluetooth's code 14: the ATT status 14 is something else.
+    manager.readFailure = { code: 14, domain: 'CBATTErrorDomain', message: 'Unlikely error.' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; pairingLost?: boolean }) => {
+      assert.equal(error.gattStatus, 14);
+      assert.equal(error.pairingLost, undefined);
+      return true;
+    });
   });
 
   it('treats an iOS "Peripheral did disconnect" failure as a disconnect, signalled first', async () => {

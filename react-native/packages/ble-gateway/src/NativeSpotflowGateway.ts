@@ -43,11 +43,14 @@ export interface Spec extends TurboModule {
   setMaxWritePayloadBytes(linkId: number, bytes: number): void;
   linkDisconnected(linkId: number): void;
   resolveRequest(linkId: number, requestId: number, value: ReadonlyArray<number>): void;
-  /** `gattStatus` is -1 when the stack reported none. */
-  rejectRequest(linkId: number, requestId: number, message: string, gattStatus: number): void;
+  /**
+   * `gattStatus` is -1 when the stack reported none. `pairingLost`: the device no longer accepts this
+   * phone's pairing (iOS reports it as such; Android ignores it and watches the bond state instead).
+   */
+  rejectRequest(linkId: number, requestId: number, message: string, gattStatus: number, pairingLost: boolean): void;
   /** `seq` counts the link's values from 0, so the module detects a lost or reordered one. */
   pushNotification(linkId: number, seq: number, value: ReadonlyArray<number>): void;
-  notificationError(linkId: number, message: string, gattStatus: number): void;
+  notificationError(linkId: number, message: string, gattStatus: number, pairingLost: boolean): void;
 
   readDeviceId(linkId: number): Promise<string>;
   /** Rejects if the gateway with `gatewayId` has been shut down or replaced. */

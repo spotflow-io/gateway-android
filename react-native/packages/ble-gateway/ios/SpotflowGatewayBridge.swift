@@ -9,8 +9,9 @@ import Foundation
 public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
     public typealias Emit = @Sendable (NSDictionary) -> Void
     public typealias Resolve = @Sendable (Any?) -> Void
-    /// A rejection code, its message, and the GATT (ATT) status where there is one.
-    public typealias Reject = @Sendable (String, String, NSNumber?) -> Void
+    /// A rejection code, its message, the GATT (ATT) status where there is one, and whether the device
+    /// no longer accepts this phone's pairing.
+    public typealias Reject = @Sendable (String, String, NSNumber?, Bool) -> Void
 
     private static let category = "ReactNative"
 
@@ -41,11 +42,11 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
         do {
             resolve(NSNumber(value: try GatewayHolder.shared.configure(try gatewayConfig(options))))
         } catch let error as IllegalArgumentError {
-            reject(Self.invalidOptions, error.description, nil)
+            reject(Self.invalidOptions, error.description, nil, false)
         } catch GatewayError.invalidOptions(let reason) {
-            reject(Self.invalidOptions, reason, nil)
+            reject(Self.invalidOptions, reason, nil, false)
         } catch {
-            reject(Self.gatewayFailed, describe(error), nil)
+            reject(Self.gatewayFailed, describe(error), nil, false)
         }
     }
 
@@ -74,9 +75,9 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
         hub.resolve(linkID, requestID, value: bytes(value))
     }
 
-    @objc(rejectRequest:requestId:message:gattStatus:)
-    public func rejectRequest(_ linkID: Int, requestID: Int, message: String, gattStatus: Int) {
-        hub.reject(linkID, requestID, message: message, gattStatus: gattStatus >= 0 ? gattStatus : nil)
+    @objc(rejectRequest:requestId:message:gattStatus:pairingLost:)
+    public func rejectRequest(_ linkID: Int, requestID: Int, message: String, gattStatus: Int, pairingLost: Bool) {
+        hub.reject(linkID, requestID, message: message, gattStatus: gattStatus >= 0 ? gattStatus : nil, pairingLost: pairingLost)
     }
 
     @objc(pushNotification:seq:value:)
@@ -84,39 +85,39 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
         hub.notification(linkID, seq: seq, value: bytes(value))
     }
 
-    @objc(notificationError:message:gattStatus:)
-    public func notificationError(_ linkID: Int, message: String, gattStatus: Int) {
-        hub.notificationError(linkID, message: message, gattStatus: gattStatus >= 0 ? gattStatus : nil)
+    @objc(notificationError:message:gattStatus:pairingLost:)
+    public func notificationError(_ linkID: Int, message: String, gattStatus: Int, pairingLost: Bool) {
+        hub.notificationError(linkID, message: message, gattStatus: gattStatus >= 0 ? gattStatus : nil, pairingLost: pairingLost)
     }
 
     @objc(readDeviceId:resolve:reject:)
     public func readDeviceID(_ linkID: Int, resolve: @escaping Resolve, reject: @escaping Reject) {
-        guard let link = hub.link(linkID) else { return reject(Self.linkDown, "the link has disconnected", nil) }
+        guard let link = hub.link(linkID) else { return reject(Self.linkDown, "the link has disconnected", nil, false) }
         let started = tasks.spawn {
             do {
                 resolve(try await GattProfile.readDeviceID(link))
             } catch is CancellationError {
-                reject(Self.linkDown, "the React context was destroyed", nil)
+                reject(Self.linkDown, "the React context was destroyed", nil, false)
             } catch {
                 let failure = BleLinkError(error)
-                reject(Self.bluetooth, failure.message, failure.attStatus.map { NSNumber(value: $0) })
+                reject(Self.bluetooth, failure.message, failure.attStatus.map { NSNumber(value: $0) }, failure.pairingLost)
             }
         }
-        if started == nil { reject(Self.linkDown, "the React context was destroyed", nil) }
+        if started == nil { reject(Self.linkDown, "the React context was destroyed", nil, false) }
     }
 
     @objc(attach:linkId:attachmentId:resolve:reject:)
     public func attach(_ gatewayID: Int, linkID: Int, attachmentID: Int, resolve: @escaping Resolve, reject: @escaping Reject) {
-        guard let gateway = GatewayHolder.shared.current(gatewayID) else { return reject(Self.notConfigured, Self.gatewayGone, nil) }
-        guard let link = hub.link(linkID) else { return reject(Self.linkDown, "the link has disconnected", nil) }
+        guard let gateway = GatewayHolder.shared.current(gatewayID) else { return reject(Self.notConfigured, Self.gatewayGone, nil, false) }
+        guard let link = hub.link(linkID) else { return reject(Self.linkDown, "the link has disconnected", nil, false) }
         guard link.validPeripheralID != nil else {
-            return reject(Self.invalidAddress, "'\(link.address)' is not a CoreBluetooth peripheral identifier", nil)
+            return reject(Self.invalidAddress, "'\(link.address)' is not a CoreBluetooth peripheral identifier", nil, false)
         }
         let attachment: Attachment
         do {
             attachment = try gateway.attach(link)
         } catch {
-            return reject(Self.notConfigured, describe(error), nil)
+            return reject(Self.notConfigured, describe(error), nil, false)
         }
         attachments.withLock { $0[attachmentID] = attachment }
         let emit = emitAttachmentState
@@ -140,7 +141,7 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
 
     @objc(diagnosticsSnapshot:resolve:reject:)
     public func diagnosticsSnapshot(_ gatewayID: Int, resolve: @escaping Resolve, reject: @escaping Reject) {
-        guard let gateway = GatewayHolder.shared.current(gatewayID) else { return reject(Self.notConfigured, Self.gatewayGone, nil) }
+        guard let gateway = GatewayHolder.shared.current(gatewayID) else { return reject(Self.notConfigured, Self.gatewayGone, nil, false) }
         resolve(reportDictionary(gateway.diagnosticsSnapshot()))
     }
 

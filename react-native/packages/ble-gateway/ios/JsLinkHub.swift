@@ -96,16 +96,16 @@ final class JsLinkHub: @unchecked Sendable {
         link(linkID)?.settle(requestID, .success(value))
     }
 
-    func reject(_ linkID: Int, _ requestID: Int, message: String, gattStatus: Int?) {
-        link(linkID)?.settle(requestID, .failure(BleLinkError(message: message, attStatus: gattStatus)))
+    func reject(_ linkID: Int, _ requestID: Int, message: String, gattStatus: Int?, pairingLost: Bool) {
+        link(linkID)?.settle(requestID, .failure(BleLinkError(message: message, attStatus: gattStatus, pairingLost: pairingLost)))
     }
 
     func notification(_ linkID: Int, seq: Int, value: Data) {
         link(linkID)?.onNotification(seq: seq, value: value)
     }
 
-    func notificationError(_ linkID: Int, message: String, gattStatus: Int?) {
-        link(linkID)?.onNotificationError(BleLinkError(message: message, attStatus: gattStatus))
+    func notificationError(_ linkID: Int, message: String, gattStatus: Int?, pairingLost: Bool) {
+        link(linkID)?.onNotificationError(BleLinkError(message: message, attStatus: gattStatus, pairingLost: pairingLost))
     }
 
     func setMaxWritePayloadBytes(_ linkID: Int, _ bytes: Int) {

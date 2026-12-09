@@ -71,7 +71,8 @@ internal class SpotflowGatewayModule(context: ReactApplicationContext) : NativeS
         hub.resolve(linkId.toInt(), requestId.toInt(), value.toBytes())
     }
 
-    override fun rejectRequest(linkId: Double, requestId: Double, message: String, gattStatus: Double) {
+    // pairingLost is iOS's: Android detects a lost bond from the bond state, not from a failed operation.
+    override fun rejectRequest(linkId: Double, requestId: Double, message: String, gattStatus: Double, pairingLost: Boolean) {
         hub.reject(linkId.toInt(), requestId.toInt(), message, gattStatus.toStatus())
     }
 
@@ -79,7 +80,7 @@ internal class SpotflowGatewayModule(context: ReactApplicationContext) : NativeS
         hub.notification(linkId.toInt(), seq.toInt(), value.toBytes())
     }
 
-    override fun notificationError(linkId: Double, message: String, gattStatus: Double) {
+    override fun notificationError(linkId: Double, message: String, gattStatus: Double, pairingLost: Boolean) {
         hub.notificationError(linkId.toInt(), message, gattStatus.toStatus())
     }
 

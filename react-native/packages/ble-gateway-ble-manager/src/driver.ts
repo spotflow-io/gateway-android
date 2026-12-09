@@ -73,8 +73,15 @@ const GATT_STATUS = /status\s*=\s*(\d+)/i;
 /** The error domain of ATT errors on iOS; their codes are ATT status codes. */
 const ATT_ERROR_DOMAIN = 'CBATTErrorDomain';
 
-function linkError(message: string, gattStatus?: number): Error {
-  return Object.assign(new Error(message), { name: 'BleLinkError', gattStatus });
+/** CoreBluetooth's own errors on iOS. Their codes overlap with ATT status codes, but mean other things. */
+const CB_ERROR_DOMAIN = 'CBErrorDomain';
+
+/** `CBError.peerRemovedPairingInformation`: the device no longer accepts this phone's pairing. */
+const PEER_REMOVED_PAIRING_INFORMATION = 14;
+
+function linkError(message: string, gattStatus?: number, pairingLost = false): Error {
+  const error = Object.assign(new Error(message), { name: 'BleLinkError', gattStatus });
+  return pairingLost ? Object.assign(error, { pairingLost }) : error;
 }
 
 /**
@@ -85,7 +92,11 @@ function toError(failure: unknown): Error {
   if (typeof failure === 'object' && failure !== null && !(failure instanceof Error)) {
     const { message, domain, code } = failure as { message?: unknown; domain?: unknown; code?: unknown };
     const text = typeof message === 'string' ? message : `${String(domain)} error ${String(code)}`;
-    return linkError(text, domain === ATT_ERROR_DOMAIN && typeof code === 'number' ? code : undefined);
+    return linkError(
+      text,
+      domain === ATT_ERROR_DOMAIN && typeof code === 'number' ? code : undefined,
+      domain === CB_ERROR_DOMAIN && code === PEER_REMOVED_PAIRING_INFORMATION,
+    );
   }
   const message = typeof failure === 'string' ? failure : failure instanceof Error ? failure.message : String(failure);
   const status = GATT_STATUS.exec(message)?.[1];

@@ -15,6 +15,9 @@ unchanged.
   TurboModule. Apps that link their pods statically declare
   `pod 'MqttCocoaAsyncSocket', :modular_headers => true` in `ios/Podfile`. `isSupported` says whether the
   gateway runs on the platform. The `react-native-ble-manager` driver serves links on iOS.
+- React Native: a link error with `pairingLost: true` (the device no longer accepts the phone's pairing)
+  ends the attachment `PAIRING_REQUIRED`, telling the user to forget the device in Settings › Bluetooth.
+  The `react-native-ble-manager` driver sets it for iOS's `CBErrorDomain` code 14.
 
 ### Changed
 

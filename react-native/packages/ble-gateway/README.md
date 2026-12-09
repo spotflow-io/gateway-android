@@ -180,5 +180,6 @@ A driver implements `BleLink` (see `src/link.ts`) over the app's BLE library:
 - Every operation settles. When the link drops, call the `onDisconnect` listeners first, then reject
   whatever the library will not settle itself.
 - Reject with an `Error`; set a numeric `gattStatus` when the stack reported one (for example, 5 when the
-  device requires pairing).
+  device requires pairing), and `pairingLost: true` when the device no longer accepts the phone's
+  pairing (iOS: `CBErrorDomain` code 14).
 - Never log values: they can contain ingest keys or OTA download secrets.

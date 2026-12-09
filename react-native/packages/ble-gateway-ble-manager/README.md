@@ -110,7 +110,9 @@ await BleManager.scan({ serviceUUIDs: [GattProfile.SERVICE], seconds: 5 });
   if disconnected, and the BLE connections stay up.
 - GATT statuses are parsed from the library's error messages on Android (`status=5`) and taken from
   CoreBluetooth's ATT errors on iOS (`{ domain: 'CBATTErrorDomain', code }`), so the gateway can tell
-  the user to pair a device that requires encryption.
+  the user to pair a device that requires encryption. iOS's `{ domain: 'CBErrorDomain', code: 14 }`
+  (the device removed its pairing information) sets `pairingLost`, so the gateway can tell the user to
+  forget the device in Settings › Bluetooth.
 - On iOS, the library can report a failed CCCD write as done; the driver also watches
   `onDidUpdateNotificationStateFor`, which carries the failure, and rejects the enable call. iOS fails the
   operations pending on a disconnect with "Peripheral did disconnect", which the driver treats as the
@@ -149,6 +151,10 @@ On iOS:
    `pod install`. The app's Bluetooth usage description already covers the gateway.
 2. Offer the relay where `isSupported` says the gateway runs, instead of on Android only.
 3. Skip the bond check: iOS has no bond list (`getBondedPeripherals` rejects), and reading the encrypted
-   Ingest Key makes iOS show its own pairing prompt.
+   Ingest Key makes iOS show its own pairing prompt. An attachment that ends `PAIRING_REQUIRED` was
+   declined or lost its pairing. iOS asks again only on a new connection, so attaching again over the
+   same one fails the same way: tell the user to reconnect and pair, and to forget the device in
+   Settings › Bluetooth first if iOS doesn't ask. A device that was reset fails `BleManager.connect()`
+   itself with `{ domain: 'CBErrorDomain', code: 14 }`: the user forgets it, then connects again.
 4. iOS negotiates the MTU itself and `requestMTU` rejects: pass
    `getMaximumWriteValueLengthForWithoutResponse(id) + 3` as the MTU instead.
