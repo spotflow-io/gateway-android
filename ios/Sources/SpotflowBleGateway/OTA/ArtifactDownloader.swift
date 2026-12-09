@@ -215,27 +215,37 @@ private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Senda
         if !FileManager.default.fileExists(atPath: target.path) {
             FileManager.default.createFile(atPath: target.path, contents: nil)
         }
-        guard let handle = try? FileHandle(forWritingTo: target) else {
+        // The throwing FileHandle calls: the older ones raise an Objective-C exception on an I/O error,
+        // which crashes the app.
+        do {
+            let handle = try FileHandle(forWritingTo: target)
+            try handle.seekToEnd()
+            file = handle
+        } catch {
             failure = ArtifactDownloadError(.transientFailure, "cannot write the artifact")
             return .cancel
         }
-        handle.seekToEndOfFile()
-        file = handle
         return .allow
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        let tooLarge = lock.withLock { () -> Bool in
+        let stop = lock.withLock { () -> Bool in
             guard failure == nil, let file else { return false }
             total += Int64(data.count)
             if total > maxBytes {
                 failure = ArtifactDownloadError(.tooLarge, "artifact over \(maxBytes) bytes")
                 return true
             }
-            file.write(data)
+            do {
+                try file.write(contentsOf: data)
+            } catch {
+                // E.g. the storage is full. What was written stays: the next attempt resumes from it.
+                failure = ArtifactDownloadError(.transientFailure, "cannot write the artifact")
+                return true
+            }
             return false
         }
-        if tooLarge { dataTask.cancel() }
+        if stop { dataTask.cancel() }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

@@ -27,7 +27,8 @@ final class ArtifactCache: @unchecked Sendable {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
             try handle.seek(toOffset: UInt64(offset))
-            let data = handle.readData(ofLength: count)
+            // Not readData(ofLength:): it raises an Objective-C exception on an I/O error.
+            let data = try handle.read(upToCount: count) ?? Data()
             guard data.count == count else { throw IOError("artifact shorter than expected") }
             return data
         }
