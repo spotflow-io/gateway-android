@@ -345,14 +345,15 @@ private final class ClientSession: @unchecked Sendable {
     }
 
     private func onSubAck(success: NSDictionary, failed: [String], ack: MqttDecodeSubAck?) {
-        let refused = ack?.reasonCodes.contains { $0.rawValue >= 0x80 } ?? false
+        let reasonCodes = ack?.reasonCodes ?? []
+        let refused = reasonCodes.contains(where: { $0.rawValue >= 0x80 })
         let answers = lock.withLock { () -> [(String, Deferred<Void>)] in
             let topics = (success.allKeys.compactMap { $0 as? String }) + failed
             return topics.compactMap { topic in subscriptions.removeValue(forKey: topic).map { (topic, $0) } }
         }
         for (topic, answer) in answers {
             if refused || failed.contains(topic) {
-                let codes = ack?.reasonCodes.map { reasonName($0.rawValue) } ?? []
+                let codes = reasonCodes.map { reasonName($0.rawValue) }
                 answer.fail(MqttConnectError(description: "Broker refused the subscription to '\(topic)' (\(codes))"))
             } else {
                 Log.d(MqttUplink.category, "subscribed \(deviceID) to '\(topic)'")
