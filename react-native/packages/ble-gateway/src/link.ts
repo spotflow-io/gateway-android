@@ -39,7 +39,10 @@ export interface NotificationListener {
  * values: they may carry ingest keys or OTA download secrets.
  */
 export interface BleLink {
-  /** The peripheral's Bluetooth address, upper case, as Android's `BluetoothDevice.getAddress()`. */
+  /**
+   * The peripheral's ID, upper case: on Android its Bluetooth address, as `BluetoothDevice.getAddress()`;
+   * on iOS its CoreBluetooth identifier, a UUID.
+   */
   readonly address: string;
 
   /** The largest value one write carries: the ATT MTU minus 3, or 20 while it is unknown. */

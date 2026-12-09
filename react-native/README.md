@@ -1,8 +1,8 @@
 # React Native packages
 
 - [`@spotflow/react-native-ble-gateway`](packages/ble-gateway): the gateway as a React Native module
-  (Android). The native module compiles `SpotflowGateway` from this repository's sources and implements
-  `BleLink` by forwarding each GATT operation to a JS driver.
+  (Android and iOS). The native module compiles the gateway from this repository's sources (`android/` and
+  `ios/`) and implements `BleLink` by forwarding each GATT operation to a JS driver.
 - [`@spotflow/react-native-ble-gateway-ble-manager`](packages/ble-gateway-ble-manager): the driver for
   `react-native-ble-manager`, as used by SimpleLink Connect.
 
@@ -18,11 +18,13 @@ pnpm typecheck      # checks both workspaces
 pnpm test           # runs the TypeScript sources with Node's test runner
 pnpm build          # builds lib/ in both packages
 pnpm bundle-android # copies the gateway into packages/ble-gateway/android/gateway
+pnpm bundle-ios     # copies the Swift gateway into packages/ble-gateway/ios/gateway
 ```
 
 `pnpm bundle-android` copies the gateway's Kotlin sources and consumer ProGuard rules into the module,
-and writes `dependencies.gradle` with the dependencies its published POM declares. `pnpm pack` in
-`packages/ble-gateway` bundles the gateway and builds `lib/` first.
+and writes `dependencies.gradle` with the dependencies its published POM declares. `pnpm bundle-ios` copies
+the Swift gateway's sources from `ios/` into `ios/gateway`, which the pod compiles together with the
+module. `pnpm pack` in `packages/ble-gateway` bundles both gateways and builds `lib/` first.
 
 To try unpublished packages, run `bash scripts/pack-release.sh <destination>`, then install the two
 tarballs in the app with `pnpm add <bridge.tgz> <driver.tgz>` and rebuild it.

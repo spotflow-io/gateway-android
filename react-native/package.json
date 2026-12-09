@@ -6,7 +6,8 @@
     "build": "pnpm --filter @spotflow/react-native-ble-gateway build && pnpm --filter @spotflow/react-native-ble-gateway-ble-manager build",
     "bundle-android": "node scripts/bundle-android.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"packages/*/src/__tests__/*.test.ts\" \"scripts/*.test.mjs\""
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"packages/*/src/__tests__/*.test.ts\" \"scripts/*.test.mjs\"",
+    "bundle-ios": "node scripts/bundle-ios.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -13,13 +13,13 @@ let driver: BleManagerDriver | undefined;
  * ```ts
  * await BleManager.connect(peripheralId);
  * await BleManager.retrieveServices(peripheralId);
- * const mtu = await BleManager.requestMTU(peripheralId, 247);
+ * const mtu = await BleManager.requestMTU(peripheralId, 247); // on iOS: write length + 3, see the README
  * const attachment = await gateway.attach(bleManagerLink(peripheralId, { mtu }));
  * ```
  *
  * `peripheralId` is the ID `react-native-ble-manager` gives the peripheral (`Peripheral.id`, from a scan,
- * `getConnectedPeripherals()` or `getBondedPeripherals()`): on Android, its Bluetooth address. It becomes
- * the link's `address`, by which the gateway tells peripherals apart.
+ * `getConnectedPeripherals()` or `getBondedPeripherals()`): on Android, its Bluetooth address; on iOS, its
+ * CoreBluetooth identifier. It becomes the link's `address`, by which the gateway tells peripherals apart.
  *
  * A link serves one connection: after a reconnect, create a new one.
  */

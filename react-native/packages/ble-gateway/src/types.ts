@@ -19,13 +19,14 @@ export type GatewayOptions = GatewaySettings & (
 /**
  * The `code` of an error the gateway's functions reject with:
  *
- * - `E_UNSUPPORTED_PLATFORM`: `createGateway()` or `readDeviceId()` off Android.
- * - `E_NOT_LINKED`: the same, on Android without the native module in the build.
+ * - `E_UNSUPPORTED_PLATFORM`: `createGateway()` or `readDeviceId()` off Android and iOS.
+ * - `E_NOT_LINKED`: the same, without the native module in the build.
  * - `E_INVALID_OPTIONS`: `createGateway()` with an option missing or out of range.
  * - `E_GATEWAY`: `createGateway()` could not start the gateway.
  * - `E_NOT_CONFIGURED`: `attach()` or `diagnosticsSnapshot()` on a handle whose gateway has been shut down
  *   or replaced.
- * - `E_INVALID_ADDRESS`: `attach()` with a link whose `address` is not a Bluetooth address.
+ * - `E_INVALID_ADDRESS`: `attach()` with a link whose `address` is not a Bluetooth address (Android) or a
+ *   peripheral identifier (iOS).
  * - `E_LINK_DOWN`: `attach()` or `readDeviceId()` with a link that has disconnected.
  * - `E_BLE`: `readDeviceId()` failed on the link; the error is a `BleLinkError`, with `gattStatus` where
  *   the stack reported one.
@@ -55,7 +56,10 @@ export interface DeviceError {
     | 'DEVICE_INGEST_KEY';
   /** For logs and display; not meant to be parsed. */
   message: string;
-  /** The GATT status the Bluetooth stack reported for the failed operation, if any. */
+  /**
+   * The GATT status the Bluetooth stack reported for the failed operation, if any. On iOS, the ATT error
+   * code (`CBATTError`).
+   */
   gattStatus: number | null;
 }
 
@@ -89,6 +93,7 @@ export interface FirmwareTransfer {
 
 /** Diagnostic data for one peripheral. MQTT may stay connected after the attachment ends. */
 export interface DeviceReport {
+  /** The peripheral, as in {@link BleLink.address}. */
   address: string;
   deviceId: string | null;
   /** State of the latest attachment for this address. */

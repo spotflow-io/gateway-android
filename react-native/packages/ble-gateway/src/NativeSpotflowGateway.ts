@@ -1,5 +1,6 @@
-// The TurboModule spec: codegen generates the Android base class (NativeSpotflowGatewaySpec) from this
-// file. Keep it in step with android/src/main/java/io/spotflow/reactnative/SpotflowGatewayModule.kt.
+// The TurboModule spec: codegen generates the Android base class (NativeSpotflowGatewaySpec) and the iOS
+// protocol from this file. Keep it in step with android/src/main/java/io/spotflow/reactnative/
+// SpotflowGatewayModule.kt and ios/RNSpotflowGateway.mm.
 import type { CodegenTypes, TurboModule } from 'react-native';
 import { TurboModuleRegistry } from 'react-native';
 

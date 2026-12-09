@@ -137,8 +137,10 @@ describe('requireNative', () => {
   it('says why the gateway cannot run, with a code the app can test', () => {
     const native = new FakeNative().module;
     assert.equal(requireNative('android', native), native);
-    assert.throws(() => requireNative('ios', native), { code: 'E_UNSUPPORTED_PLATFORM' });
+    assert.equal(requireNative('ios', native), native);
+    assert.throws(() => requireNative('web', native), { code: 'E_UNSUPPORTED_PLATFORM' });
     assert.throws(() => requireNative('android', null), { code: 'E_NOT_LINKED', message: /rebuild the app/ });
+    assert.throws(() => requireNative('ios', undefined), { code: 'E_NOT_LINKED' });
   });
 });
 

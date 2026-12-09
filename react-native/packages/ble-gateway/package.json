@@ -1,11 +1,11 @@
 {
   "name": "@spotflow/react-native-ble-gateway",
-  "version": "0.1.1",
-  "description": "Relays Spotflow BLE devices to the Spotflow cloud from a React Native app that owns the BLE connections (Android).",
+  "version": "0.2.0",
+  "description": "Relays Spotflow BLE devices to the Spotflow cloud from a React Native app that owns the BLE connections (Android and iOS).",
   "license": "BUSL-1.1",
   "repository": {
     "type": "git",
-    "url": "https://github.com/spotflow-io/gateway-android.git",
+    "url": "https://github.com/spotflow-io/mobile-gateway.git",
     "directory": "react-native/packages/ble-gateway"
   },
   "main": "lib/index.js",
@@ -17,12 +17,16 @@
     "android/build.gradle",
     "android/src/main",
     "android/gateway",
-    "react-native.config.js"
+    "ios/*.mm",
+    "ios/*.swift",
+    "ios/gateway",
+    "SpotflowReactNativeBleGateway.podspec"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "bundle-android": "node ../../scripts/bundle-android.mjs",
-    "prepack": "pnpm bundle-android && pnpm build && node ../../scripts/copy-license.mjs"
+    "bundle-ios": "node ../../scripts/bundle-ios.mjs",
+    "prepack": "pnpm bundle-android && pnpm bundle-ios && pnpm build && node ../../scripts/copy-license.mjs"
   },
   "peerDependencies": {
     "react-native": ">=0.81"
@@ -33,6 +37,11 @@
     "jsSrcsDir": "src",
     "android": {
       "javaPackageName": "io.spotflow.reactnative"
+    },
+    "ios": {
+      "modulesProvider": {
+        "SpotflowGateway": "RNSpotflowGateway"
+      }
     }
   }
 }

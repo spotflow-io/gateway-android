@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import NativeSpotflowGateway from './NativeSpotflowGateway.ts';
-import { Bridge, requireNative, type SpotflowGateway } from './bridge.ts';
+import { Bridge, requireNative, supportsPlatform, type SpotflowGateway } from './bridge.ts';
 import type { BleLink } from './link.ts';
 import type { GatewayOptions } from './types.ts';
 
@@ -20,6 +20,9 @@ export type {
   GatewayReport,
 } from './types.ts';
 
+/** Whether the gateway runs on this platform: Android and iOS. */
+export const isSupported: boolean = supportsPlatform(Platform.OS);
+
 let bridge: Bridge | undefined;
 
 function getBridge(): Bridge {
@@ -33,9 +36,9 @@ function getBridge(): Bridge {
  * data over through the flash buffer.
  * Uses each device's GATT ingest key by default. To supply a key, set `ingestKeySource: 'gateway'`.
  *
- * The gateway runs on Android only: check `Platform.OS === 'android'` before calling. Rejects with an
- * error whose `code` is `E_UNSUPPORTED_PLATFORM` elsewhere, and `E_NOT_LINKED` on Android if the native
- * module is not in the build.
+ * The gateway runs on Android and iOS: check {@link isSupported} before calling. Rejects with an error
+ * whose `code` is `E_UNSUPPORTED_PLATFORM` elsewhere, and `E_NOT_LINKED` if the native module is not in
+ * the build.
  */
 export async function createGateway(options: GatewayOptions = {}): Promise<SpotflowGateway> {
   return getBridge().configure(options);

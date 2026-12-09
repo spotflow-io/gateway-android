@@ -1,18 +1,18 @@
 # @spotflow/react-native-ble-gateway
 
 Relays Spotflow BLE devices to the Spotflow cloud from a React Native app that already owns the BLE
-connections, such as SimpleLink Connect. Android only.
+connections, such as SimpleLink Connect, on Android and iOS.
 
-The Spotflow protocol, MQTT, store-and-forward buffering and OTA run in the native Kotlin gateway
-(`io.spotflow:spotflow-ble-gateway`, compiled from the sources this package ships). The app keeps
-scanning, connecting, pairing, MTU negotiation and reconnecting; a small JS driver performs the
-gateway's GATT operations through the app's BLE library. For `react-native-ble-manager`, use
-[`@spotflow/react-native-ble-gateway-ble-manager`](../ble-gateway-ble-manager).
+The Spotflow protocol, MQTT, store-and-forward buffering and OTA run in the native gateway, compiled from
+the sources this package ships: Kotlin on Android (`io.spotflow:spotflow-ble-gateway`), Swift on iOS
+(`SpotflowBleGateway`). The app keeps scanning, connecting, pairing, MTU negotiation and reconnecting; a
+small JS driver performs the gateway's GATT operations through the app's BLE library. For
+`react-native-ble-manager`, use [`@spotflow/react-native-ble-gateway-ble-manager`](../ble-gateway-ble-manager).
 
 ## Requirements
 
 - React Native 0.81 or newer, with the new architecture.
-- Android `minSdk` 26 or higher.
+- Android `minSdk` 26 or higher; iOS 15.1 or higher.
 - The gateway's MQTT client brings Netty jars with colliding `META-INF` entries, which the app must
   exclude when packaging (see below).
 
@@ -49,22 +49,40 @@ clash. The module needs no permissions beyond the app's BLE permissions, `INTERN
 libraries declare in theirs — alone, and doesn't declare the gateway's foreground service, which it
 never starts.
 
+## iOS setup
+
+The module is a CocoaPods pod (`SpotflowReactNativeBleGateway`), autolinked like any other. It compiles
+the Swift gateway (`SpotflowBleGateway`, from the sources this package ships) together with the module, and
+depends on [CocoaMQTT](https://github.com/emqx/CocoaMQTT) 2.4.
+
+CocoaMQTT needs `MqttCocoaAsyncSocket`, which defines no module. An app that links its pods statically
+(the default, and Expo's unless `ios.useFrameworks` is set) declares it with modular headers in
+`ios/Podfile`, inside its target:
+
+```ruby
+pod 'MqttCocoaAsyncSocket', :modular_headers => true
+```
+
+then runs `pod install`. The app declares `NSBluetoothAlwaysUsageDescription` for its own Bluetooth use;
+the module needs nothing more. It runs while the app is in the foreground. When the app goes to the
+background, the gateway writes what is buffered in RAM to flash, and uploads it after a restart.
+
 ## Usage
 
 ```ts
-import { Platform } from 'react-native';
-import { createGateway, readDeviceId } from '@spotflow/react-native-ble-gateway';
+import { createGateway, isSupported, readDeviceId } from '@spotflow/react-native-ble-gateway';
 import { bleManagerLink } from '@spotflow/react-native-ble-gateway-ble-manager';
 
-// The gateway runs on Android only: the app decides whether to use it.
-const spotflow = Platform.OS === 'android';
+// The gateway runs on Android and iOS: the app decides whether to use it.
+const spotflow = isSupported;
 
 // When the app starts, so data buffered by an earlier run starts uploading.
 // The default reads each device's ingest key over GATT.
 if (spotflow) createGateway().catch((error) => console.error('Spotflow gateway unavailable', error));
 
 // Once the app has connected to a peripheral, retrieved its services and negotiated the MTU.
-// `peripheralId` is the app's BLE library's ID for it: on Android, its Bluetooth address.
+// `peripheralId` is the app's BLE library's ID for it: on Android, its Bluetooth address; on iOS, its
+// CoreBluetooth identifier.
 async function relay(peripheralId: string, mtu: number) {
   if (!spotflow) return;
   const gateway = await createGateway(); // same options: the running gateway
@@ -78,11 +96,12 @@ async function relay(peripheralId: string, mtu: number) {
 
 - `createGateway()` returns the running gateway whenever it is called with the same options, so the app
   can call it where it needs the gateway. It rejects with an error whose `code` is
-  `E_UNSUPPORTED_PLATFORM` off Android, and `E_NOT_LINKED` on Android if the native module is not in the
-  build (rebuild the app after installing the package). An app that builds for Android both with and
-  without the module adds its own build flag to the check. The exported `GatewayErrorCode` type lists
+  `E_UNSUPPORTED_PLATFORM` off Android and iOS, and `E_NOT_LINKED` if the native module is not in the
+  build (rebuild the app after installing the package). An app that builds both with and without the
+  module adds its own build flag to the check. The exported `GatewayErrorCode` type lists
   every `code` the gateway's functions reject with, and when.
-- A link's `address` is the peripheral's Bluetooth address, upper case — for `react-native-ble-manager`,
+- A link's `address` is the peripheral's ID, upper case: its Bluetooth address on Android, its
+  CoreBluetooth identifier on iOS — for `react-native-ble-manager`,
   the peripheral ID it hands out (see the [driver's README](../ble-gateway-ble-manager#peripheral-ids)).
   The gateway tells peripherals apart by it. The Spotflow device ID is something else: the device
   reports it over GATT, and `readDeviceId(link)` reads it.
@@ -93,7 +112,7 @@ async function relay(peripheralId: string, mtu: number) {
   Buffered data keeps uploading in the meantime.
 - An attachment that ends `FAILED` says why in `end.error`: its `kind` — e.g. `PAIRING_REQUIRED` when the
   device needs an encrypted link, so the app can ask the user to pair — and `gattStatus`, the Bluetooth
-  stack's status where there was one. Show `message`, don't parse it.
+  stack's status where there was one (on iOS, the ATT error code). Show `message`, don't parse it.
 - `attachment.detach()` stops relaying and turns the device's notifications off; the BLE link stays up.
 - Attaching the same peripheral again replaces its attachment (`REPLACED`).
 - `gateway.diagnosticsSnapshot()` reports each device's relay and cloud state, message counters, OTA

@@ -25,15 +25,20 @@ import type {
 /** The parts of the TurboModule the bridge uses; tests substitute a fake. */
 export type NativeGateway = Omit<Spec, keyof import('react-native').TurboModule>;
 
+/** Whether the gateway runs on `os`, a `Platform.OS`. */
+export function supportsPlatform(os: string): boolean {
+  return os === 'android' || os === 'ios';
+}
+
 /**
- * The native module, or a coded error saying why there is none: `E_UNSUPPORTED_PLATFORM` off Android,
- * `E_NOT_LINKED` on Android when the module is not in the build (installed without rebuilding the app, or
+ * The native module, or a coded error saying why there is none: `E_UNSUPPORTED_PLATFORM` off Android and
+ * iOS, `E_NOT_LINKED` when the module is not in the build (installed without rebuilding the app, or
  * excluded from autolinking). The app decides beforehand whether to use the gateway; this only makes a
  * mismatch loud.
  */
 export function requireNative(os: string, native: NativeGateway | null | undefined): NativeGateway {
-  if (os !== 'android') {
-    throw Object.assign(new Error('The Spotflow gateway runs on Android only'), { code: 'E_UNSUPPORTED_PLATFORM' });
+  if (!supportsPlatform(os)) {
+    throw Object.assign(new Error('The Spotflow gateway runs on Android and iOS only'), { code: 'E_UNSUPPORTED_PLATFORM' });
   }
   if (native == null) {
     throw Object.assign(
