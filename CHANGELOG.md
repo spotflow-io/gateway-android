@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 The repository is now `spotflow-io/mobile-gateway` (formerly `gateway-android`), with the gateway for
 Android in `android/`, for iOS in `ios/`, and for React Native in `react-native/`. The Android library's
-API is unchanged; two fixes from the iOS port are below.
+API is unchanged; two fixes from the iOS port are below. Both npm packages are `0.2.0`.
 
 ### Added
 
