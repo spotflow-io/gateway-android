@@ -276,6 +276,7 @@ final class FakePlatform: GatewayPlatform, @unchecked Sendable {
     private var uplinks: [String: FakeUplink] = [:]
     private var bluetoothOff: (@Sendable () -> Void)?
     private var background: (@Sendable () -> Void)?
+    private var inUse = 0
     /// Called for every uplink created, before it is handed out.
     var configureUplink: @Sendable (FakeUplink) -> Void = { _ in }
 
@@ -310,6 +311,13 @@ final class FakePlatform: GatewayPlatform, @unchecked Sendable {
             bluetoothOff = onBluetoothOff
             background = onBackground
         }
+    }
+
+    /// How many times the gateway said Bluetooth is in use.
+    var bluetoothInUseCount: Int { locked { inUse } }
+
+    func bluetoothInUse() {
+        locked { inUse += 1 }
     }
 
     func stop() {

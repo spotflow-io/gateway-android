@@ -15,6 +15,10 @@ protocol GatewayPlatform: AnyObject, Sendable {
     /// Starts watching Bluetooth, the network and the app's lifecycle.
     func start(onBluetoothOff: @escaping @Sendable () -> Void, onBackground: @escaping @Sendable () -> Void)
 
+    /// A link was attached: the app holds a connection, so it may use Bluetooth, and the platform can watch
+    /// Bluetooth if it could not before. Returns at once.
+    func bluetoothInUse()
+
     func stop()
 
     func createUplink(deviceID: String, credential: DeviceIngestCredential?) -> any Uplink
@@ -63,19 +67,37 @@ final class ApplePlatform: NSObject, GatewayPlatform, CBCentralManagerDelegate, 
             monitor.start(queue: queue)
             pathMonitor = monitor
 
-            // Turning Bluetooth off does not reliably report a disconnect for each peripheral, which would
-            // leave sessions parked forever: watch the radio, so the gateway can end them. Only when the
-            // app may use Bluetooth already, so that creating a gateway never prompts for it.
-            if CBCentralManager.authorization == .allowedAlways {
-                central = CBCentralManager(delegate: self, queue: queue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
-            }
-
             #if canImport(UIKit) && !os(watchOS)
             // iOS may terminate a suspended app without warning: write what is only in RAM to flash first.
             backgroundObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
             ) { _ in onBackground() }
             #endif
+        }
+        watchBluetooth()
+    }
+
+    func bluetoothInUse() {
+        watchBluetooth()
+    }
+
+    /// Turning Bluetooth off does not reliably report a disconnect for each peripheral, which would leave
+    /// sessions parked forever: watch the radio, so the gateway can end them. Only once the app may use
+    /// Bluetooth, so that the gateway never prompts for it: if it may not yet when the gateway starts (the
+    /// app's first launch), then once a link is attached. Created on the platform's queue, not the caller's.
+    private func watchBluetooth() {
+        queue.async { [weak self] in
+            guard let self, self.lock.withLock({ self.onBluetoothOff != nil && self.central == nil }),
+                  CBCentralManager.authorization == .allowedAlways else { return }
+            let central = CBCentralManager(delegate: self, queue: self.queue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
+            // Kept unless the platform was stopped meanwhile. Only this queue creates one, so there is never
+            // a second.
+            let kept = self.lock.withLock { () -> Bool in
+                guard self.onBluetoothOff != nil else { return false }
+                self.central = central
+                return true
+            }
+            if !kept { central.delegate = nil }
         }
     }
 

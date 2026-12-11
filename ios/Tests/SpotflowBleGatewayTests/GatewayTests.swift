@@ -46,6 +46,8 @@ import Testing
         try await ready(attachment)
         #expect(attachment.state == .ready(deviceID: "device-1"))
         #expect(link.calls == ["read Capabilities", "read Device ID", "read Session Metadata", "enable"])
+        // The app holds a connection: the platform may watch Bluetooth now.
+        #expect(platform.bluetoothInUseCount == 1)
 
         let uplink = platform.uplink("device-1")
         try link.send(.telemetry, Data([1, 2, 3]))

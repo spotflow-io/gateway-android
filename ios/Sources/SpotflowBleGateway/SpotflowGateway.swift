@@ -184,7 +184,11 @@ public final class SpotflowGateway: @unchecked Sendable {
     ///
     /// - Throws: ``GatewayError/shutDown`` if this gateway has been shut down.
     public func attach(_ link: any BleLink) throws -> Attachment {
-        try startAttached(LinkConnection(link: link, clock: clock, calls: callLine(link.peripheralID)))
+        let attachment = try startAttached(LinkConnection(link: link, clock: clock, calls: callLine(link.peripheralID)))
+        // The app holds a connection, so it may use Bluetooth: the platform can watch it now if it could not
+        // when the gateway was created.
+        platform.bluetoothInUse()
+        return attachment
     }
 
     private func callLine(_ peripheralID: UUID) -> AsyncMutex {
