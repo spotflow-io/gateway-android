@@ -42,10 +42,11 @@ export interface NotificationListener {
  */
 export interface BleLink {
   /**
-   * The peripheral's ID, upper case: on Android its Bluetooth address, as `BluetoothDevice.getAddress()`;
-   * on iOS its CoreBluetooth identifier, a UUID.
+   * The peripheral's ID, upper case, by which the gateway tells peripherals apart: on Android its Bluetooth
+   * address, as `BluetoothDevice.getAddress()`; on iOS its CoreBluetooth identifier, a UUID, as
+   * `CBPeripheral.identifier.uuidString`. Not the Spotflow device ID, which `readDeviceId()` reads.
    */
-  readonly address: string;
+  readonly peripheralId: string;
 
   /** The largest value one write carries: the ATT MTU minus 3, or 20 while it is unknown. */
   readonly maxWritePayloadBytes: number;

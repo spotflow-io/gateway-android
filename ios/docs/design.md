@@ -545,9 +545,10 @@ How the pieces behave:
 - `requireNative()` accepts `ios`, and `E_UNSUPPORTED_PLATFORM` stays for other platforms. Add
   `export const isSupported = Platform.OS === 'android' || Platform.OS === 'ios'`, so apps stop
   hard-coding the check.
-- `BleLink.address` is documented per platform. Android: the MAC address, upper case. iOS: the
-  CoreBluetooth peripheral identifier, upper case. `DeviceReport.address` and diagnostics follow the
-  same rule.
+- `BleLink.address` becomes `BleLink.peripheralId`, documented per platform. Android: the MAC address,
+  upper case. iOS: the CoreBluetooth peripheral identifier, upper case; a lower-case one is refused, as
+  Android refuses a lower-case MAC. `Attachment`, `DeviceReport` and `E_INVALID_ADDRESS` follow
+  (`peripheralId`, `E_INVALID_PERIPHERAL_ID`).
 - `BleLinkError` gains `pairingLost?: boolean`. The spec's `rejectRequest` and `notificationError` get a
   `pairingLost: boolean` argument; Android passes it along and ignores it. Both native implementations
   ship in the same package version, so changing the spec is safe.

@@ -100,11 +100,11 @@ async function relay(peripheralId: string, mtu: number) {
   build (rebuild the app after installing the package). An app that builds both with and without the
   module adds its own build flag to the check. The exported `GatewayErrorCode` type lists
   every `code` the gateway's functions reject with, and when.
-- A link's `address` is the peripheral's ID, upper case: its Bluetooth address on Android, its
-  CoreBluetooth identifier on iOS — for `react-native-ble-manager`,
-  the peripheral ID it hands out (see the [driver's README](../ble-gateway-ble-manager#peripheral-ids)).
-  The gateway tells peripherals apart by it. The Spotflow device ID is something else: the device
-  reports it over GATT, and `readDeviceId(link)` reads it.
+- A link's `peripheralId` is the peripheral's ID, upper case: its Bluetooth address on Android, its
+  CoreBluetooth identifier on iOS — for `react-native-ble-manager`, the ID it hands out (see the
+  [driver's README](../ble-gateway-ble-manager#peripheral-ids)). The gateway tells peripherals apart by
+  it: attachments and diagnostics report it as their `peripheralId` too. The Spotflow device ID is
+  something else: the device reports it over GATT, and `readDeviceId(link)` reads it.
 - `attach()` resolves when the relay has started, not when it is ready. `attachment.state` goes from
   `starting` to `ready` (the gateway can receive and buffer the device's messages, even while MQTT is
   disconnected) to `ended`.

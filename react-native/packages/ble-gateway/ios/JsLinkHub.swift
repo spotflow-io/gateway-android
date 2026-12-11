@@ -71,9 +71,9 @@ final class JsLinkHub: @unchecked Sendable {
         self.send = send
     }
 
-    func open(address: String, maxWritePayloadBytes: Int) -> JsLink {
+    func open(peripheralID: String, maxWritePayloadBytes: Int) -> JsLink {
         let queue = Self.queues.withLock { queues in
-            let key = address.uppercased()
+            let key = peripheralID.uppercased()
             if let queue = queues[key] { return queue }
             let queue = JobQueue()
             queues[key] = queue
@@ -83,7 +83,7 @@ final class JsLinkHub: @unchecked Sendable {
             id += 1
             return id
         }
-        let link = JsLink(id: id, address: address, maxWritePayloadBytes: maxWritePayloadBytes, queue: queue, send: send)
+        let link = JsLink(id: id, jsPeripheralID: peripheralID, maxWritePayloadBytes: maxWritePayloadBytes, queue: queue, send: send)
         links.withLock { $0[id] = link }
         return link
     }
@@ -127,12 +127,14 @@ final class JsLinkHub: @unchecked Sendable {
     }
 }
 
-/// A link a JS driver serves. Its address is the peripheral's identifier, as react-native-ble-manager
-/// reports it on iOS.
+/// A link a JS driver serves, for the peripheral JS identifies by its CoreBluetooth identifier.
 final class JsLink: BleLink, @unchecked Sendable {
     let id: Int
-    let address: String
-    /// The identifier [address] spells, or nil if it spells none: attaching such a link fails.
+    /// The link's `peripheralId` in JS: the identifier, upper case, as `UUID.uuidString` spells it.
+    let jsPeripheralID: String
+    /// The identifier [jsPeripheralID] spells, or nil if it spells none or spells it otherwise (e.g. in
+    /// lower case): attaching such a link fails. Android likewise refuses a lower-case Bluetooth address,
+    /// so a peripheral has one ID in JS, which diagnostics report as well.
     let validPeripheralID: UUID?
     var peripheralID: UUID { validPeripheralID ?? Self.noPeripheral }
 
@@ -150,10 +152,11 @@ final class JsLink: BleLink, @unchecked Sendable {
     /// JS numbers the values of a link from 0; a gap or reordering ends the attachment.
     private var expectedSeq = 0
 
-    init(id: Int, address: String, maxWritePayloadBytes: Int, queue: JobQueue, send: @escaping @Sendable (LinkRequest) -> Void) {
+    init(id: Int, jsPeripheralID: String, maxWritePayloadBytes: Int, queue: JobQueue, send: @escaping @Sendable (LinkRequest) -> Void) {
         self.id = id
-        self.address = address
-        self.validPeripheralID = UUID(uuidString: address)
+        self.jsPeripheralID = jsPeripheralID
+        let parsed = UUID(uuidString: jsPeripheralID)
+        self.validPeripheralID = parsed?.uuidString == jsPeripheralID ? parsed : nil
         self.maxWrite = maxWritePayloadBytes
         self.queue = queue
         self.send = send

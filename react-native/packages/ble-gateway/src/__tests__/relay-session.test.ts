@@ -9,7 +9,7 @@ const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 function setup() {
   const unexpectedOperation = () => { throw new Error('the session must not manage BLE'); };
   const link: BleLink = {
-    address: 'AA:BB:CC:DD:EE:FF',
+    peripheralId: 'AA:BB:CC:DD:EE:FF',
     maxWritePayloadBytes: 20,
     onDisconnect: unexpectedOperation,
     read: unexpectedOperation,
@@ -18,7 +18,7 @@ function setup() {
     disableNotifications: unexpectedOperation,
   };
   const detach = mock.fn();
-  const attachment = new Attachment(link.address, detach);
+  const attachment = new Attachment(link.peripheralId, detach);
   const gateway = { attach: mock.fn(async (_link: BleLink) => attachment) };
   const session = new RelaySession(link);
   const finish = () => attachment.update({ type: 'ended', result: { reason: 'DETACHED' } });
@@ -50,7 +50,7 @@ describe('RelaySession', () => {
     const view = await session.start(gateway);
     assert.ok(view);
     assert.notEqual(view, attachment);
-    assert.equal(view.address, link.address);
+    assert.equal(view.peripheralId, link.peripheralId);
     assert.equal('detach' in view, false);
     assert.equal('update' in view, false);
     assert.equal(Object.isFrozen(view), true);

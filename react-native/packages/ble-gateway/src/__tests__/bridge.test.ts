@@ -4,7 +4,7 @@ import type { NativeAttachmentState, NativeLinkRequest } from '../NativeSpotflow
 import { Bridge, requireNative, type NativeGateway } from '../bridge.ts';
 import { BleLinkError, GattProfile, type BleLink, type GattRef, type NotificationListener } from '../link.ts';
 
-const ADDRESS = 'AA:BB:CC:DD:EE:FF';
+const PERIPHERAL_ID = 'AA:BB:CC:DD:EE:FF';
 /** The ID of the gateway the tests attach to. */
 const GATEWAY = 7;
 const TX = { service: GattProfile.SERVICE, characteristic: GattProfile.TX_STREAM };
@@ -27,8 +27,8 @@ class FakeNative {
       return ++this.nextGatewayId;
     },
     shutdown: (gatewayId: number) => void this.calls.push(['shutdown', gatewayId]),
-    openLink: (address: string, bytes: number) => {
-      this.calls.push(['openLink', address, bytes]);
+    openLink: (peripheralId: string, bytes: number) => {
+      this.calls.push(['openLink', peripheralId, bytes]);
       return ++this.nextLinkId;
     },
     setMaxWritePayloadBytes: (linkId: number, bytes: number) => void this.calls.push(['mtu', linkId, bytes]),
@@ -81,7 +81,7 @@ class FakeNative {
 
 /** A driver whose operations the test settles. */
 class FakeLink implements BleLink {
-  readonly address = ADDRESS;
+  readonly peripheralId = PERIPHERAL_ID;
   maxWritePayloadBytes = 20;
   readonly ops: string[] = [];
   listener: NotificationListener | undefined;
@@ -202,7 +202,7 @@ describe('Bridge', () => {
     await bridge.attach(GATEWAY, link);
     assert.deepEqual(
       native.calls.filter((c) => c[0] === 'openLink' || c[0] === 'attach' || c[0] === 'readDeviceId'),
-      [['openLink', ADDRESS, 20], ['readDeviceId', 1], ['attach', 1, 1], ['attach', 1, 2]],
+      [['openLink', PERIPHERAL_ID, 20], ['readDeviceId', 1], ['attach', 1, 1], ['attach', 1, 2]],
     );
   });
 
@@ -269,7 +269,7 @@ describe('Bridge', () => {
 
     const reconnected = new FakeLink();
     await bridge.attach(GATEWAY, reconnected);
-    assert.deepEqual(native.calls.find((c) => c[0] === 'openLink' && c !== native.calls[0]), ['openLink', ADDRESS, 20]);
+    assert.deepEqual(native.calls.find((c) => c[0] === 'openLink' && c !== native.calls[0]), ['openLink', PERIPHERAL_ID, 20]);
   });
 
   it('reports a link that is already down at once', async () => {
@@ -277,7 +277,7 @@ describe('Bridge', () => {
     const link = new FakeLink();
     link.down = true;
     await bridge.attach(GATEWAY, link);
-    assert.deepEqual(native.calls.slice(0, 2), [['openLink', ADDRESS, 20], ['disconnected', 1]]);
+    assert.deepEqual(native.calls.slice(0, 2), [['openLink', PERIPHERAL_ID, 20], ['disconnected', 1]]);
   });
 
   it('forwards MTU changes until the link drops', async () => {
@@ -335,7 +335,7 @@ describe('Bridge', () => {
     await assert.rejects(gateway.diagnosticsSnapshot(), /shut down/);
 
     const device = {
-      address: ADDRESS,
+      peripheralId: PERIPHERAL_ID,
       deviceId: 'device-1',
       attachmentState: { type: 'ended', result: { reason: 'DISCONNECTED', error: null } },
       cloudError: null,

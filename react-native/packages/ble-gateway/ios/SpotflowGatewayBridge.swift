@@ -19,7 +19,7 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
     private static let invalidOptions = "E_INVALID_OPTIONS"
     private static let gatewayFailed = "E_GATEWAY"
     private static let notConfigured = "E_NOT_CONFIGURED"
-    private static let invalidAddress = "E_INVALID_ADDRESS"
+    private static let invalidPeripheralID = "E_INVALID_PERIPHERAL_ID"
     private static let linkDown = "E_LINK_DOWN"
     private static let bluetooth = "E_BLE"
 
@@ -56,8 +56,8 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
     }
 
     @objc(openLink:maxWritePayloadBytes:)
-    public func openLink(_ address: String, maxWritePayloadBytes: Int) -> Int {
-        hub.open(address: address, maxWritePayloadBytes: maxWritePayloadBytes).id
+    public func openLink(_ peripheralID: String, maxWritePayloadBytes: Int) -> Int {
+        hub.open(peripheralID: peripheralID, maxWritePayloadBytes: maxWritePayloadBytes).id
     }
 
     @objc(setMaxWritePayloadBytes:bytes:)
@@ -111,7 +111,12 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
         guard let gateway = GatewayHolder.shared.current(gatewayID) else { return reject(Self.notConfigured, Self.gatewayGone, nil, false) }
         guard let link = hub.link(linkID) else { return reject(Self.linkDown, "the link has disconnected", nil, false) }
         guard link.validPeripheralID != nil else {
-            return reject(Self.invalidAddress, "'\(link.address)' is not a CoreBluetooth peripheral identifier", nil, false)
+            return reject(
+                Self.invalidPeripheralID,
+                "'\(link.jsPeripheralID)' is not a CoreBluetooth peripheral identifier in upper case",
+                nil,
+                false
+            )
         }
         let attachment: Attachment
         do {
@@ -242,7 +247,7 @@ private func reportDictionary(_ report: GatewayReport) -> NSDictionary {
 
 private func deviceDictionary(_ device: DeviceReport) -> NSDictionary {
     [
-        "address": device.peripheralID.uuidString,
+        "peripheralId": device.peripheralID.uuidString,
         "deviceId": orNull(device.deviceID),
         "attachmentState": stateDictionary(device.attachmentState),
         "cloudConnected": device.cloudConnected,

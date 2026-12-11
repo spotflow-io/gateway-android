@@ -39,7 +39,7 @@ export interface Spec extends TurboModule {
   shutdown(gatewayId: number): void;
 
   /** Registers a link the JS driver serves; returns its ID. */
-  openLink(address: string, maxWritePayloadBytes: number): number;
+  openLink(peripheralId: string, maxWritePayloadBytes: number): number;
   setMaxWritePayloadBytes(linkId: number, bytes: number): void;
   linkDisconnected(linkId: number): void;
   resolveRequest(linkId: number, requestId: number, value: ReadonlyArray<number>): void;

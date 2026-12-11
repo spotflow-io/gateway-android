@@ -19,7 +19,8 @@ let driver: BleManagerDriver | undefined;
  *
  * `peripheralId` is the ID `react-native-ble-manager` gives the peripheral (`Peripheral.id`, from a scan,
  * `getConnectedPeripherals()` or `getBondedPeripherals()`): on Android, its Bluetooth address; on iOS, its
- * CoreBluetooth identifier. It becomes the link's `address`, by which the gateway tells peripherals apart.
+ * CoreBluetooth identifier. Upper-cased, it becomes the link's `peripheralId`, by which the gateway tells
+ * peripherals apart.
  *
  * A link serves one connection: after a reconnect, create a new one.
  */

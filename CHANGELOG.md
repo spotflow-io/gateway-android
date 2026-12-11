@@ -23,6 +23,11 @@ unchanged.
 
 - The npm packages are released from `react-native-v*` tags (`release-npm.yml`), no longer with the `v*`
   releases of the native libraries.
+- **Breaking (npm):** React Native identifies a peripheral by `peripheralId`, not `address`, since on iOS
+  it is a CoreBluetooth identifier: `BleLink.address`, `Attachment.address`, `RelayAttachmentView.address`
+  and `DeviceReport.address` are now `peripheralId`, and `E_INVALID_ADDRESS` is now
+  `E_INVALID_PERIPHERAL_ID`. A driver that implements `BleLink` renames the property. On iOS, as on
+  Android, the ID must be upper case. The native libraries are unchanged.
 
 ## 0.4.3
 

@@ -132,21 +132,20 @@ export class BleManagerDriver {
   link(peripheralId: string, options: BleManagerLinkOptions = {}): BleManagerLink {
     this.listen();
     const link = new BleManagerLink(this, this.manager, peripheralId, options.mtu ?? MIN_MTU);
-    const address = link.address;
-    let links = this.live.get(address);
-    if (!links) this.live.set(address, (links = new Set()));
+    let links = this.live.get(link.peripheralId);
+    if (!links) this.live.set(link.peripheralId, (links = new Set()));
     links.add(link);
     return link;
   }
 
   /** @internal */
   subscribe(link: BleManagerLink, ref: GattRef, listener: NotificationListener): void {
-    this.subscriptions.set(key(link.address, ref.service, ref.characteristic), { link, listener });
+    this.subscriptions.set(key(link.peripheralId, ref.service, ref.characteristic), { link, listener });
   }
 
   /** @internal */
   unsubscribe(link: BleManagerLink, ref: GattRef): void {
-    const k = key(link.address, ref.service, ref.characteristic);
+    const k = key(link.peripheralId, ref.service, ref.characteristic);
     if (this.subscriptions.get(k)?.link === link) this.subscriptions.delete(k);
   }
 
@@ -156,7 +155,7 @@ export class BleManagerDriver {
    * @internal
    */
   async watchCccd(link: BleManagerLink, ref: GattRef, write: () => Promise<void>): Promise<void> {
-    const k = cccdKey(link.address, ref.characteristic);
+    const k = cccdKey(link.peripheralId, ref.characteristic);
     this.cccdWrites.set(k, undefined);
     try {
       await write();
@@ -169,8 +168,8 @@ export class BleManagerDriver {
 
   /** @internal */
   forget(link: BleManagerLink): void {
-    const links = this.live.get(link.address);
-    if (links?.delete(link) && links.size === 0) this.live.delete(link.address);
+    const links = this.live.get(link.peripheralId);
+    if (links?.delete(link) && links.size === 0) this.live.delete(link.peripheralId);
     for (const [k, subscription] of this.subscriptions) {
       if (subscription.link === link) this.subscriptions.delete(k);
     }
@@ -210,10 +209,12 @@ export class BleManagerDriver {
 
 /** A {@link BleLink} over one `react-native-ble-manager` connection. Create a new one after reconnecting. */
 export class BleManagerLink implements BleLink {
-  readonly address: string;
+  /** The library's ID for the peripheral, upper case. */
+  readonly peripheralId: string;
   private readonly driver: BleManagerDriver;
   private readonly manager: BleManagerApi;
-  private readonly peripheralId: string;
+  /** The peripheral's ID as the library gave it, for calls to the library. */
+  private readonly libraryId: string;
   private mtu: number;
   private down = false;
   private readonly pending = new Set<(error: Error) => void>();
@@ -224,8 +225,8 @@ export class BleManagerLink implements BleLink {
   constructor(driver: BleManagerDriver, manager: BleManagerApi, peripheralId: string, mtu: number) {
     this.driver = driver;
     this.manager = manager;
-    this.peripheralId = peripheralId;
-    this.address = peripheralId.toUpperCase();
+    this.libraryId = peripheralId;
+    this.peripheralId = peripheralId.toUpperCase();
     this.mtu = mtu;
   }
 
@@ -260,7 +261,7 @@ export class BleManagerLink implements BleLink {
   }
 
   read(ref: GattRef): Promise<Bytes> {
-    return this.run(() => this.manager.read(this.peripheralId, ref.service, ref.characteristic));
+    return this.run(() => this.manager.read(this.libraryId, ref.service, ref.characteristic));
   }
 
   writeWithoutResponse(ref: GattRef, frames: ReadonlyArray<ReadonlyArray<number>>): Promise<void> {
@@ -269,13 +270,13 @@ export class BleManagerLink implements BleLink {
       // order: the library queues each write when it runs the call that carries it.
       // maxByteSize = the frame's length, so the library never splits a frame.
       const writes = frames.map((frame) =>
-        this.manager.writeWithoutResponse(this.peripheralId, ref.service, ref.characteristic, frame as number[], frame.length, 0),
+        this.manager.writeWithoutResponse(this.libraryId, ref.service, ref.characteristic, frame as number[], frame.length, 0),
       );
       const outcomes = await Promise.allSettled(writes);
       // A fence: the library runs this only after the last write's onCharacteristicWrite, so resolving
       // after it means the frames have been handed to the stack. The RSSI itself is not used.
       try {
-        await this.manager.readRSSI(this.peripheralId);
+        await this.manager.readRSSI(this.libraryId);
       } catch (failure) {
         if (DISCONNECTED.test(toError(failure).message)) throw failure;
       }
@@ -290,7 +291,7 @@ export class BleManagerLink implements BleLink {
     this.driver.subscribe(this, ref, listener);
     try {
       await this.driver.watchCccd(this, ref, () =>
-        this.run(() => this.manager.startNotification(this.peripheralId, ref.service, ref.characteristic)));
+        this.run(() => this.manager.startNotification(this.libraryId, ref.service, ref.characteristic)));
     } catch (error) {
       this.driver.unsubscribe(this, ref);
       throw error;
@@ -299,7 +300,7 @@ export class BleManagerLink implements BleLink {
 
   async disableNotifications(ref: GattRef): Promise<void> {
     try {
-      await this.run(() => this.manager.stopNotification(this.peripheralId, ref.service, ref.characteristic));
+      await this.run(() => this.manager.stopNotification(this.libraryId, ref.service, ref.characteristic));
     } finally {
       this.driver.unsubscribe(this, ref);
     }

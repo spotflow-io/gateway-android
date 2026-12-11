@@ -52,8 +52,8 @@ export function requireNative(os: string, native: NativeGateway | null | undefin
 
 /** A device relayed over a link; returned by {@link SpotflowGateway.attach}. */
 export class Attachment {
-  /** The peripheral's Bluetooth address. */
-  readonly address: string;
+  /** The peripheral, as in {@link BleLink.peripheralId}. */
+  readonly peripheralId: string;
 
   /** Resolves with how the attachment ended, after best-effort cleanup (at most about 2 s). */
   readonly ended: Promise<AttachmentEnd>;
@@ -64,8 +64,8 @@ export class Attachment {
   private resolveEnded!: (end: AttachmentEnd) => void;
 
   /** Apps get attachments from {@link SpotflowGateway.attach}, not by constructing them. */
-  constructor(address: string, requestDetach: () => void) {
-    this.address = address;
+  constructor(peripheralId: string, requestDetach: () => void) {
+    this.peripheralId = peripheralId;
     this.requestDetach = requestDetach;
     this.ended = new Promise((resolve) => {
       this.resolveEnded = resolve;
@@ -133,7 +133,7 @@ export class SpotflowGateway {
    * is ready: watch {@link Attachment.state}. Attaching a peripheral that is already relayed replaces
    * that attachment.
    *
-   * Rejects if the link has disconnected, its address is invalid, or this gateway was shut down or
+   * Rejects if the link has disconnected, its peripheral ID is invalid, or this gateway was shut down or
    * replaced.
    */
   attach(link: BleLink): Promise<Attachment> {
@@ -250,7 +250,7 @@ export class Bridge {
   async attach(gatewayId: number, link: BleLink): Promise<Attachment> {
     const registration = this.register(link);
     const attachmentId = ++this.nextAttachmentId;
-    const attachment = new Attachment(link.address, () => this.native.detach(attachmentId));
+    const attachment = new Attachment(link.peripheralId, () => this.native.detach(attachmentId));
     // Before the native call: its first state event may arrive before the call resolves.
     this.attachments.set(attachmentId, attachment);
     try {
@@ -274,7 +274,7 @@ export class Bridge {
   private register(link: BleLink): Registration {
     const known = this.links.get(link);
     if (known && !known.down) return known;
-    const linkId = this.native.openLink(link.address, link.maxWritePayloadBytes);
+    const linkId = this.native.openLink(link.peripheralId, link.maxWritePayloadBytes);
     const registration = new Registration(linkId, link, this.native);
     this.links.set(link, registration);
     this.registrations.set(linkId, registration);

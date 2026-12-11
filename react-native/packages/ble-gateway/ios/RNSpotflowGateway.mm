@@ -113,9 +113,9 @@ static void (^rejecter(RCTPromiseRejectBlock reject))(NSString *, NSString *, NS
   [_gateway shutdown:(NSInteger)gatewayId];
 }
 
-- (NSNumber *)openLink:(NSString *)address maxWritePayloadBytes:(double)maxWritePayloadBytes
+- (NSNumber *)openLink:(NSString *)peripheralId maxWritePayloadBytes:(double)maxWritePayloadBytes
 {
-  return @([_gateway openLink:address maxWritePayloadBytes:(NSInteger)maxWritePayloadBytes]);
+  return @([_gateway openLink:peripheralId maxWritePayloadBytes:(NSInteger)maxWritePayloadBytes]);
 }
 
 - (void)setMaxWritePayloadBytes:(double)linkId bytes:(double)bytes

@@ -79,13 +79,14 @@ await BleManager.scan({ serviceUUIDs: [GattProfile.SERVICE], seconds: 5 });
 // later: discovery.remove();
 ```
 
-- On Android the ID is the peripheral's Bluetooth address, e.g. `C4:BE:84:12:34:56`. The link reports
-  it, upper-cased, as its `address`, and the gateway uses that to tell peripherals apart: attaching the
-  same address again replaces the earlier attachment, and diagnostics list devices by it. Pass the ID as
-  the library gave it: the gateway rejects a link whose address is not a Bluetooth address.
+- The link reports the ID, upper-cased, as its `peripheralId`, and the gateway uses that to tell
+  peripherals apart: attaching the same peripheral again replaces the earlier attachment, and
+  diagnostics list devices by it. Pass the ID as the library gave it.
+- On Android the ID is the peripheral's Bluetooth address, e.g. `C4:BE:84:12:34:56`. The gateway
+  rejects a link whose `peripheralId` is not a Bluetooth address.
 - On iOS the ID is the peripheral's CoreBluetooth identifier, a UUID such as
   `5C1E2A07-0F2B-4C8E-9A1D-3F6B2E8C4D10`. iOS assigns it, and it differs between phones; iOS doesn't
-  expose Bluetooth addresses. The gateway rejects a link whose address is not a UUID.
+  expose Bluetooth addresses. The gateway rejects a link whose `peripheralId` is not a UUID.
 - It is not the Spotflow device ID, which the device reports over GATT: read that with
   `readDeviceId(link)` to choose which devices to relay, before attaching.
 - Filtering the scan by `GattProfile.SERVICE` finds only peripherals that advertise the Spotflow

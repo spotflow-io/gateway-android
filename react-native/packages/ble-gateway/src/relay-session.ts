@@ -6,7 +6,7 @@ import { notify } from './notify.ts';
 export type RelaySessionPhase = 'idle' | 'starting' | 'attached' | 'stopping';
 
 /** The managed attachment's status. Use {@link RelaySession.stop} to detach it. */
-export type RelayAttachmentView = Readonly<Pick<Attachment, 'address' | 'state' | 'onStateChange' | 'ended'>>;
+export type RelayAttachmentView = Readonly<Pick<Attachment, 'peripheralId' | 'state' | 'onStateChange' | 'ended'>>;
 
 type Gateway = Pick<SpotflowGateway, 'attach'>;
 
@@ -18,7 +18,7 @@ interface Attempt {
 
 function attachmentView(attachment: Attachment): RelayAttachmentView {
   return Object.freeze({
-    address: attachment.address,
+    peripheralId: attachment.peripheralId,
     get state() { return attachment.state; },
     onStateChange: (listener: Parameters<Attachment['onStateChange']>[0]) => attachment.onStateChange(listener),
     ended: attachment.ended,

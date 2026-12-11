@@ -29,9 +29,9 @@ describe('hasSpotflowService', () => {
 });
 
 describe('BleManagerLink', () => {
-  it('uses the upper-case address and derives the frame size from the MTU', () => {
+  it('uses the upper-case peripheral ID and derives the frame size from the MTU', () => {
     const { link, driver } = setUp({ mtu: 247 });
-    assert.equal(link.address, 'AA:BB:CC:DD:EE:FF');
+    assert.equal(link.peripheralId, 'AA:BB:CC:DD:EE:FF');
     assert.equal(link.maxWritePayloadBytes, 244);
     assert.equal(driver.link(ID).maxWritePayloadBytes, 20, 'unknown MTU');
     assert.equal(driver.link(ID, { mtu: 1000 }).maxWritePayloadBytes, 512, 'protocol maximum');
