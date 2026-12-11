@@ -226,3 +226,52 @@ jobs:
           path: ${{ runner.temp }}/npm/*.tgz
           if-no-files-found: error
           retention-days: 30
+
+  # The iOS module compiles only inside an app: build a new one with both packages from their tarballs.
+  react-native-ios:
+    name: React Native iOS app
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: react-native
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Set up pnpm
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pnpm.tar.gz" https://github.com/pnpm/pnpm/releases/download/v11.27.0/pnpm-darwin-arm64.tar.gz
+          echo "9e8724db1d733d651cfe9a55d6de3d59fc8c5e472b9b4e9c2844acafd38c015e  $RUNNER_TEMP/pnpm.tar.gz" | shasum -a 256 --check
+          mkdir -p "$RUNNER_TEMP/pnpm-bin"
+          tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C "$RUNNER_TEMP/pnpm-bin"
+          echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+
+      # Packing bundles the Android gateway too.
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK packages are installed
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-35' 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Show the toolchain
+        run: xcodebuild -version && node --version && ruby --version
+
+      - name: Build an app with both packages for the iOS Simulator
+        run: bash scripts/build-ios-app.sh "$RUNNER_TEMP/ios-app"

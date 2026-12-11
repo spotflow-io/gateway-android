@@ -29,6 +29,9 @@ module. `pnpm pack` in `packages/ble-gateway` bundles both gateways and builds `
 To try unpublished packages, run `bash scripts/pack-release.sh <destination>`, then install the two
 tarballs in the app with `pnpm add <bridge.tgz> <driver.tgz>` and rebuild it.
 
+The iOS module likewise builds only inside an app. On a Mac, `bash scripts/build-ios-app.sh <new-directory>`
+packs both packages, installs them in a new React Native app and builds it for the iOS Simulator, as CI does.
+
 The Kotlin module (`packages/ble-gateway/android`) builds only inside a React Native app, which
 provides the React Native Gradle plugin and codegen. Its unit tests run there too, for example:
 
