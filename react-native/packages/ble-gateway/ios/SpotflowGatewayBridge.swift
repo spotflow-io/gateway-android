@@ -155,7 +155,8 @@ public final class SpotflowGatewayBridge: NSObject, @unchecked Sendable {
 
 // Conversions between the gateway's types and the shapes in src/NativeSpotflowGateway.ts.
 
-/// - Throws: ``IllegalArgumentError`` if an option is missing or out of range.
+/// - Throws: ``IllegalArgumentError`` if an option is missing or malformed, ``GatewayError/invalidOptions(_:)``
+///   if one is out of range.
 private func gatewayConfig(_ options: NSDictionary) throws -> GatewayConfig {
     let source = try string(options, "ingestKeySource") ?? "device"
     let ingestKey: String?
@@ -188,6 +189,9 @@ private func gatewayConfig(_ options: NSDictionary) throws -> GatewayConfig {
         gatewayOptions.otaEnabled = enabled.boolValue
     }
     if let bytes = try whole(options, "otaMaxArtifactBytes") { gatewayOptions.otaMaxArtifactBytes = bytes }
+    // Here, as on Android, rather than in the gateway's initializer: GatewayHolder shuts the running gateway
+    // down before it creates the next one, and options it would refuse must leave the running one alone.
+    try gatewayOptions.validate()
     return GatewayConfig(ingestKey: ingestKey, options: gatewayOptions)
 }
 
