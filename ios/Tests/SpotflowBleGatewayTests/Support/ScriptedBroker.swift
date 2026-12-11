@@ -36,7 +36,8 @@ final class ScriptedBroker: @unchecked Sendable {
     /// Assigned to a client that sends an empty client identifier, as MQTT 5 requires.
     private var assignedClientID: String? = "assigned-by-broker"
     private var publishAnswer: PublishAnswer = .ack
-    private var subAckReason: UInt8 = 1
+    /// nil leaves every SUBSCRIBE unanswered.
+    private var subAckReason: UInt8? = 1
     /// The Maximum Packet Size the CONNACK announces, if any.
     private var maximumPacketSize: UInt32?
 
@@ -77,7 +78,8 @@ final class ScriptedBroker: @unchecked Sendable {
     /// against the specification.
     func assignClientIdentifier(_ id: String?) { locked { assignedClientID = id } }
     func answerPublishes(with answer: PublishAnswer) { locked { publishAnswer = answer } }
-    func answerSubscribes(with reason: UInt8) { locked { subAckReason = reason } }
+    /// nil leaves them unanswered, as over a half-open connection.
+    func answerSubscribes(with reason: UInt8?) { locked { subAckReason = reason } }
     func announceMaximumPacketSize(_ bytes: UInt32) { locked { maximumPacketSize = bytes } }
 
     var receivedConnects: [Connect] { locked { connects } }
@@ -207,10 +209,11 @@ final class ScriptedBroker: @unchecked Sendable {
                 topics.append(reader.string())
                 _ = reader.byte() // options
             }
-            let reason = locked { () -> UInt8 in
+            let reason = locked { () -> UInt8? in
                 subscriptions.append(contentsOf: topics)
                 return subAckReason
             }
+            guard let reason else { return }
             send(0x90, Self.u16(id) + [0] + topics.map { _ in reason })
         case 10: // UNSUBSCRIBE
             let id = reader.u16()

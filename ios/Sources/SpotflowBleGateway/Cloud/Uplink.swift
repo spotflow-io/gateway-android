@@ -52,6 +52,12 @@ struct MqttConnectError: Error, CustomStringConvertible {
     let description: String
 }
 
+/// The broker did not answer a subscription or unsubscription in time. Unlike a refusal, this says nothing
+/// about the request: the connection is likely half-open, so the uplink has dropped it.
+struct UplinkNoAnswerError: Error, CustomStringConvertible {
+    let description: String
+}
+
 /// The broker refused a publish because the workspace is over its quota: a matter of how much is being
 /// sent, not of this message. Retried later; never a reason to drop the message.
 struct UplinkThrottledError: Error, CustomStringConvertible {
@@ -97,7 +103,8 @@ protocol Uplink: AnyObject, Sendable {
     var mayHoldOtaSubscription: Bool { get }
 
     /// Subscribes to OTA commands on the current connection; the cloud then sends an unfinished update
-    /// again. Throws if the connection is lost meanwhile or the broker refuses.
+    /// again. Throws if the connection is lost meanwhile or the broker refuses. A broker that does not
+    /// answer in time gets `UplinkNoAnswerError`, and the connection is dropped (not reported as lost).
     func subscribeOta() async throws
 
     /// Ends the subscription to OTA commands. Throws like `subscribeOta()`.

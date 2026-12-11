@@ -212,7 +212,8 @@ final class CloudLink: @unchecked Sendable {
         // Set by every new connection: the session metadata in effect has to be published on it first.
         var restoreContext = false
         var restoreFailures = 0
-        // Set when the broker refused the OTA subscription: not asked again on the same connection.
+        // Set when the broker refused the OTA subscription: not asked again on the same connection. One it
+        // did not answer leaves the uplink disconnected instead, and is asked again on the next connection.
         var otaRefused = false
 
         func nextBackoff() {

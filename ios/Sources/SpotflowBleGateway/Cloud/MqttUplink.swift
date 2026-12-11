@@ -31,6 +31,7 @@ final class MqttUplink: Uplink, @unchecked Sendable {
     private let deviceID: String
     private let credentials: any CredentialsProvider
     private let config: MqttConfig
+    private let clock: any GatewayClock
     private let lock = Lock()
     private var session: ClientSession?
     private var handlers = Handlers()
@@ -42,10 +43,12 @@ final class MqttUplink: Uplink, @unchecked Sendable {
         var lost: (@Sendable () -> Void)?
     }
 
-    init(deviceID: String, credentials: any CredentialsProvider, config: MqttConfig) {
+    /// [clock] times how long the broker may take to answer; the client's own timeouts use the system clock.
+    init(deviceID: String, credentials: any CredentialsProvider, config: MqttConfig, clock: any GatewayClock = SystemClock()) {
         self.deviceID = deviceID
         self.credentials = credentials
         self.config = config
+        self.clock = clock
     }
 
     var desiredConfigurationHandler: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)? {
@@ -75,15 +78,36 @@ final class MqttUplink: Uplink, @unchecked Sendable {
         let session = try readySession()
         // Before the SUBACK: the broker may hold the subscription even if the answer never arrives.
         lock.withLock { otaMayBeHeld = true }
-        try await session.subscribe(SpotflowTopics.otaCommands, timeout: Self.answerTimeoutSeconds)
+        do {
+            try await session.subscribe(SpotflowTopics.otaCommands, timeout: Self.answerTimeoutSeconds)
+        } catch let error as UplinkNoAnswerError {
+            await abandon(session)
+            throw error
+        }
         session.otaSubscribed = true
     }
 
     func unsubscribeOta() async throws {
         let session = try readySession()
-        try await session.unsubscribe(SpotflowTopics.otaCommands, timeout: Self.answerTimeoutSeconds)
+        do {
+            try await session.unsubscribe(SpotflowTopics.otaCommands, timeout: Self.answerTimeoutSeconds)
+        } catch let error as UplinkNoAnswerError {
+            await abandon(session)
+            throw error
+        }
         session.otaSubscribed = false
         lock.withLock { otaMayBeHeld = false }
+    }
+
+    /// Drops the connection of [session] if it is still the current one, like `disconnect()`. A broker that
+    /// does not answer is taken for a half-open connection, as a stalled publish is: the drain loop then
+    /// makes a new one, instead of keeping a connection that may carry nothing.
+    private func abandon(_ session: ClientSession) async {
+        guard isCurrent(session) else { return }
+        Log.w(Self.category, "no answer from the broker for \(deviceID); dropping the connection")
+        session.ready = false
+        session.discard()
+        await session.disconnected.join()
     }
 
     private func readySession() throws -> ClientSession {
@@ -97,7 +121,7 @@ final class MqttUplink: Uplink, @unchecked Sendable {
     /// rejects the credentials, or `MqttConnectError` for other connect failures.
     func connect() async throws {
         let ingestKey = try await credentials.ingestKey(deviceID: deviceID)
-        let fresh = ClientSession(uplink: self, deviceID: deviceID, config: config)
+        let fresh = ClientSession(uplink: self, deviceID: deviceID, config: config, clock: clock)
         let previous = lock.withLock { () -> ClientSession? in
             defer { session = fresh }
             // With a clean session, a subscription ends with its connection.
@@ -176,6 +200,7 @@ private final class ClientSession: @unchecked Sendable {
     private let queue: DispatchQueue
     private weak var uplink: MqttUplink?
     private let deviceID: String
+    private let clock: any GatewayClock
     private let lock = Lock()
 
     private var readyFlag = false
@@ -196,9 +221,10 @@ private final class ClientSession: @unchecked Sendable {
     /// Completes once the client has disconnected, or never connected.
     let disconnected = Deferred<Void>()
 
-    init(uplink: MqttUplink, deviceID: String, config: MqttConfig) {
+    init(uplink: MqttUplink, deviceID: String, config: MqttConfig, clock: any GatewayClock) {
         self.uplink = uplink
         self.deviceID = deviceID
+        self.clock = clock
         queue = DispatchQueue(label: "io.spotflow.ble.mqtt.\(deviceID)")
         // Empty, for the broker to assign (allowed with a clean session). CocoaMQTT refuses a CONNACK that
         // assigns an identifier when the client supplied one, which the Spotflow broker does.
@@ -241,26 +267,40 @@ private final class ClientSession: @unchecked Sendable {
             throw MqttConnectError(description: "MQTT connection could not be started")
         }
         // The client's timeout covers the socket only: a broker that never answers is given up on here.
-        try await within(timeout, "MQTT connection timed out") { try await $0.connected.value() }
+        try await within(timeout, MqttConnectError(description: "MQTT connection timed out")) { try await $0.connected.value() }
         try await subscribe(SpotflowTopics.desiredConfiguration, timeout: timeout)
         ready = true
     }
 
-    /// Subscribes to [topic] at QoS 1. Throws `MqttConnectError` if the connection is lost meanwhile, the
-    /// broker refuses, or no answer comes within [timeout] seconds.
+    /// Subscribes to [topic] at QoS 1. Throws if the connection is lost meanwhile or the broker refuses
+    /// (`MqttConnectError`), or `UplinkNoAnswerError` if no answer comes within [timeout] seconds.
     func subscribe(_ topic: String, timeout: TimeInterval) async throws {
         let answer = Deferred<Void>()
         try register("subscribing") { subscriptions[topic] = answer }
         // The client sends nothing for a subscription it cannot make: the timeout covers that too.
         client.subscribe(topic, qos: .qos1)
-        try await within(timeout, "no answer to the subscription to '\(topic)'") { _ in try await answer.value() }
+        do {
+            let noAnswer = UplinkNoAnswerError(description: "no answer to the subscription to '\(topic)'")
+            try await within(timeout, noAnswer) { _ in try await answer.value() }
+        } catch {
+            // An answer that still comes must not complete a later subscription to the same topic.
+            lock.withLock { if subscriptions[topic] === answer { subscriptions[topic] = nil } }
+            throw error
+        }
     }
 
+    /// Ends the subscription to [topic]. Throws like `subscribe`.
     func unsubscribe(_ topic: String, timeout: TimeInterval) async throws {
         let answer = Deferred<Void>()
         try register("unsubscribing") { unsubscriptions[topic] = answer }
         client.unsubscribe(topic)
-        try await within(timeout, "no answer to the unsubscription from '\(topic)'") { _ in try await answer.value() }
+        do {
+            let noAnswer = UplinkNoAnswerError(description: "no answer to the unsubscription from '\(topic)'")
+            try await within(timeout, noAnswer) { _ in try await answer.value() }
+        } catch {
+            lock.withLock { if unsubscriptions[topic] === answer { unsubscriptions[topic] = nil } }
+            throw error
+        }
     }
 
     /// Runs [store] under the lock, unless the connection has ended: then nothing would answer.
@@ -271,12 +311,12 @@ private final class ClientSession: @unchecked Sendable {
         }
     }
 
-    /// Waits for [operation] at most [timeout] seconds; throws `MqttConnectError` with [message] then.
-    private func within(_ timeout: TimeInterval, _ message: String, _ operation: @escaping @Sendable (ClientSession) async throws -> Void) async throws {
-        let answered: Void? = try await withTimeout(milliseconds: Int64(timeout * 1000), clock: SystemClock()) { [self] in
+    /// Waits for [operation] at most [timeout] seconds; throws [timedOut] then.
+    private func within(_ timeout: TimeInterval, _ timedOut: any Error, _ operation: @escaping @Sendable (ClientSession) async throws -> Void) async throws {
+        let answered: Void? = try await withTimeout(milliseconds: Int64(timeout * 1000), clock: clock) { [self] in
             try await operation(self)
         }
-        guard answered != nil else { throw MqttConnectError(description: message) }
+        guard answered != nil else { throw timedOut }
     }
 
     func publish(topic: String, payload: Data) -> Deferred<Void> {

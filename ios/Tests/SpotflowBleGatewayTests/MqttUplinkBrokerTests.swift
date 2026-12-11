@@ -5,11 +5,12 @@ import Testing
 /// `MqttUplink` over the real CocoaMQTT client against a scripted broker: pins the client's behavior the
 /// gateway relies on (reason codes, acknowledgements, ordering, how a connection ends).
 @Suite(.serialized) struct MqttUplinkBrokerTests {
-    private func uplink(_ broker: ScriptedBroker, key: String = "ingest-key") -> MqttUplink {
+    private func uplink(_ broker: ScriptedBroker, key: String = "ingest-key", clock: any GatewayClock = SystemClock()) -> MqttUplink {
         MqttUplink(
             deviceID: "device-1",
             credentials: StaticIngestKey(key),
-            config: MqttConfig(host: "127.0.0.1", port: broker.port, useTls: false)
+            config: MqttConfig(host: "127.0.0.1", port: broker.port, useTls: false),
+            clock: clock
         )
     }
 
@@ -234,6 +235,32 @@ import Testing
             config: MqttConfig(endpoint: .production)
         )
         await #expect(throws: MqttAuthError.self) { try await uplink.connect() }
+    /// No answer is not a refusal: the connection is likely half-open, so it is dropped for the drain loop
+    /// to make a new one and subscribe again there.
+    @Test func anUnansweredSubscriptionDropsTheConnection() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let clock = ManualClock()
+        let uplink = uplink(broker, clock: clock)
+        let lost = Deferred<Void>()
+        uplink.onConnectionLost = { lost.complete(()) }
+        try await uplink.connect()
+        broker.answerSubscribes(with: nil)
+        let subscribing = Task { try await uplink.subscribeOta() }
+        try await eventually("subscribing") { broker.receivedSubscriptions.last == SpotflowTopics.otaCommands }
+        try await eventually("waiting for the answer") { clock.sleeperCount == 1 }
+        await clock.advance(by: 30_000)
+        await #expect(throws: UplinkNoAnswerError.self) { try await subscribing.value }
+        #expect(!uplink.isConnected)
+        #expect(!lost.isCompleted) // dropped deliberately, like a stalled publish
+
+        broker.answerSubscribes(with: 1)
+        try await uplink.connect()
+        try await uplink.subscribeOta()
+        #expect(uplink.isOtaSubscribed)
+        await uplink.disconnect()
+    }
+
     }
 
     @Test func anUnreachableBrokerFailsToConnect() async throws {
