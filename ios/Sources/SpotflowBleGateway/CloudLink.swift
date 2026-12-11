@@ -206,7 +206,8 @@ final class CloudLink: @unchecked Sendable {
             authBackoff *= 2
         }
         var window = Self.maxWindow
-        var failingSeq: Int64 = -1
+        // nil rather than a made-up number: the store may renumber messages below 1 (see MessageStore).
+        var failingSeq: Int64?
         var failures = 0
         // Set by every new connection: the session metadata in effect has to be published on it first.
         var restoreContext = false

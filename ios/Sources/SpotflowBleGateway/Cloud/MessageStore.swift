@@ -15,8 +15,10 @@ import SQLite3
 ///
 /// Writes and removals are batched into one transaction per call. Byte and row counts are tracked per
 /// queue in memory. The database is opened on first use, never by the initializer. If it cannot be opened
-/// (e.g. storage is full or failing), the store reports itself unavailable, holds nothing and refuses
-/// writes: the gateway then buffers in RAM only.
+/// (e.g. storage is full or failing, or the app was launched in the background before the phone's first
+/// unlock), the store reports itself unavailable, holds nothing and refuses writes: the gateway then
+/// buffers in RAM only. A later use tries to open it again, at most every `retryMinMilliseconds` at first
+/// and backing off to `retryMaxMilliseconds`.
 ///
 /// All operations are serialized by one recursive lock. Within a process the gateway shares one instance
 /// per directory (`acquire`), so its counters always match the database.
@@ -41,6 +43,10 @@ final class MessageStore: @unchecked Sendable {
     /// sequence number stored twice (in the row and in the primary-key index).
     static let rowOverheadBytes: Int64 = 96
 
+    /// How long after a failed open the database is tried again, doubling with every failure up to the max.
+    static let retryMinMilliseconds: Int64 = 30_000
+    static let retryMaxMilliseconds: Int64 = 5 * 60_000
+
     static func suppliedKeyQueue(_ deviceID: String) -> String { suppliedPrefix + deviceID }
 
     static func suppliedKeyDeviceID(_ queueID: String) -> String? {
@@ -51,17 +57,22 @@ final class MessageStore: @unchecked Sendable {
 
     private let directory: URL
     private let rowOverheadBytes: Int64
+    private let clock: any GatewayClock
     private let lock = Lock(recursive: true)
 
     private var limit: Int64
     private var db: OpaquePointer?
-    private var openAttempted = false
+    private var closed = false
+    /// When the last attempt to open the database failed, if it did, and how long to wait from then.
+    private var failedAt: Int64?
+    private var retryDelay = MessageStore.retryMinMilliseconds
 
-    /// False once the database turned out to be unusable; the gateway then buffers in RAM only.
+    /// False while the database is unusable; the gateway then buffers in RAM only.
     let available = StateCell(true)
 
-    /// Counts the times a gateway that was shut down handed data over to this store (see `handedOver`).
-    /// A gateway that is still running watches it to pick that data up.
+    /// Counts the times data on flash was left for a running gateway to upload: handed over by a gateway
+    /// that was shut down (see `handedOver`), or found once the database could be opened after failing to
+    /// (left by an earlier run). A gateway that is still running watches it to pick that data up.
     let handoffs = StateCell(0)
 
     private var nextSeqByQueue: [String: Int64] = [:]
@@ -69,10 +80,16 @@ final class MessageStore: @unchecked Sendable {
     private var rowsByQueue: [String: Int64] = [:]
     private let totals = Locked<(bytes: Int64, rows: Int64)>((0, 0))
 
-    init(directory: URL, maxBytes: Int64, rowOverheadBytes: Int64 = MessageStore.rowOverheadBytes) {
+    init(
+        directory: URL,
+        maxBytes: Int64,
+        rowOverheadBytes: Int64 = MessageStore.rowOverheadBytes,
+        clock: any GatewayClock = SystemClock()
+    ) {
         self.directory = directory
         limit = maxBytes
         self.rowOverheadBytes = rowOverheadBytes
+        self.clock = clock
     }
 
     /// Max total bytes across all queues.
@@ -220,17 +237,19 @@ final class MessageStore: @unchecked Sendable {
         lock.withLock {
             if let db { sqlite3_close_v2(db) }
             db = nil
-            openAttempted = true // closed for good: behaves like an unavailable store from here on
+            closed = true // for good: behaves like an unavailable store from here on
         }
     }
 
     // MARK: - Database
 
     /// The database, opened on first use. Must hold the lock. Returns nil if it cannot be used: the store
-    /// then behaves as empty and refuses writes.
+    /// then behaves as empty and refuses writes, and a call after the retry delay tries to open it again.
+    /// Never called by what reads only the counters (`bytes`), which may run where disk I/O is not allowed.
     private func database() -> OpaquePointer? {
-        if openAttempted { return db }
-        openAttempted = true
+        if db != nil || closed { return db }
+        let now = clock.nowMilliseconds
+        if let failedAt, now - failedAt < retryDelay { return nil }
         var opened: OpaquePointer?
         do {
             try prepareDirectory()
@@ -244,17 +263,53 @@ final class MessageStore: @unchecked Sendable {
             try exec(handle, Self.createQueue)
             let version = try queryInt(handle, "PRAGMA user_version", [])
             if version < Int64(Self.schemaVersion) { try exec(handle, "PRAGMA user_version = \(Self.schemaVersion)") }
+            // Every queue numbered so far was numbered without the database, as if it were empty: from 1.
+            if !nextSeqByQueue.isEmpty { try renumber(handle, below: 1, Array(nextSeqByQueue.keys)) }
             resync(handle)
             db = handle
         } catch {
-            Log.w(Self.category, "flash buffer unavailable, buffering in RAM only: \(describe(error))")
+            retryDelay = failedAt == nil ? Self.retryMinMilliseconds : min(retryDelay * 2, Self.retryMaxMilliseconds)
+            failedAt = now
+            Log.w(Self.category, "flash buffer unavailable, buffering in RAM only; trying again in \(retryDelay / 1000) s: \(describe(error))")
             if let opened { sqlite3_close_v2(opened) }
             bytesByQueue.removeAll()
             rowsByQueue.removeAll()
             totals.set((0, 0))
             available.value = false
+            return nil
+        }
+        if failedAt != nil {
+            Log.i(Self.category, "flash buffer available again")
+            failedAt = nil
+            available.value = true
+            // What an earlier run left here was not found when the gateway started: have it picked up now.
+            handoffs.update { $0 += 1 }
         }
         return db
+    }
+
+    /// Moves the messages stored for [queueIDs] below [first], keeping their order, unless they are below
+    /// it already. For queues numbered from [first] on while the database could not be opened: what an
+    /// earlier run left of them is older, so it has to stay ahead, and no number may be used twice.
+    private func renumber(_ db: OpaquePointer, below first: Int64, _ queueIDs: [String]) throws {
+        try transaction(db) {
+            for queueID in queueIDs {
+                var lowest: Int64 = 0
+                var highest: Int64 = 0
+                var rows: Int64 = 0
+                try query(db, "SELECT MIN(seq), MAX(seq), COUNT(*) FROM q WHERE device = ?", [.text(queueID)]) { row in
+                    lowest = row.int(0)
+                    highest = row.int(1)
+                    rows = row.int(2)
+                    return false
+                }
+                guard rows > 0, highest >= first else { continue }
+                // Below the lowest stored too, so that no row takes a number another one still has.
+                let shift = highest - min(first, lowest) + 1
+                try execute(db, "UPDATE q SET seq = seq - ? WHERE device = ?", [.int(shift), .text(queueID)])
+                Log.i(Self.category, "renumbered \(rows) stored message(s) of \(queueID) ahead of newer ones")
+            }
+        }
     }
 
     /// Creates the directory, kept out of backups and readable while the phone is locked (after its first

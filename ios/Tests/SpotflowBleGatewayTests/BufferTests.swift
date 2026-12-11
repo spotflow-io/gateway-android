@@ -76,6 +76,70 @@ import Testing
         #expect(!store.available.value)
         #expect(store.count("a") == 0)
     }
+
+    /// E.g. an app launched in the background before the phone's first unlock: flash becomes usable later.
+    @Test func anUnusableDirectoryIsTriedAgainLater() async throws {
+        let directory = temporaryDirectory().appendingPathComponent("buffer")
+        try Data([1]).write(to: directory)
+        let clock = ManualClock()
+        let store = MessageStore(directory: directory, maxBytes: 1 << 20, clock: clock)
+        #expect(store.enqueueAll("a", [entry(1)]) == nil)
+        #expect(!store.available.value)
+        try FileManager.default.removeItem(at: directory)
+        #expect(store.enqueueAll("a", [entry(1)]) == nil) // not before the retry delay
+        await clock.advance(by: MessageStore.retryMinMilliseconds)
+        #expect(store.enqueueAll("a", [entry(1)]) == [])
+        #expect(store.available.value)
+        #expect(store.count("a") == 1)
+        store.close()
+    }
+
+    @Test func theRetryDelayGrowsWhileTheDirectoryStaysUnusable() async throws {
+        let directory = temporaryDirectory().appendingPathComponent("buffer")
+        try Data([1]).write(to: directory)
+        let clock = ManualClock()
+        let store = MessageStore(directory: directory, maxBytes: 1 << 20, clock: clock)
+        #expect(store.count("a") == 0) // fails
+        await clock.advance(by: MessageStore.retryMinMilliseconds)
+        #expect(store.count("a") == 0) // fails again: the next try waits twice as long
+        try FileManager.default.removeItem(at: directory)
+        await clock.advance(by: MessageStore.retryMinMilliseconds)
+        #expect(store.enqueueAll("a", [entry(1)]) == nil)
+        await clock.advance(by: MessageStore.retryMinMilliseconds)
+        #expect(store.enqueueAll("a", [entry(1)]) == [])
+        store.close()
+    }
+
+    /// Messages numbered while the database could not be opened start from 1, as for an empty queue. What
+    /// an earlier run stored for the queue is older: it stays ahead, and keeps its own numbers apart.
+    @Test func whatAnEarlierRunStoredStaysAheadOfWhatWasNumberedWithoutTheDatabase() async throws {
+        let parent = temporaryDirectory()
+        let directory = parent.appendingPathComponent("buffer")
+        let earlier = MessageStore(directory: directory, maxBytes: 1 << 20)
+        #expect(earlier.enqueueAll("a", [entry(1), entry(2)]) == [])
+        earlier.close()
+        let away = parent.appendingPathComponent("away")
+        try FileManager.default.moveItem(at: directory, to: away)
+        try Data([1]).write(to: directory)
+
+        let clock = ManualClock()
+        let store = MessageStore(directory: directory, maxBytes: 1 << 20, clock: clock)
+        #expect(store.storedQueueIDs() == [])
+        let seq = store.nextSeq("a")
+        #expect(seq == 1)
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.moveItem(at: away, to: directory)
+        await clock.advance(by: MessageStore.retryMinMilliseconds)
+
+        #expect(store.enqueueAll("a", [MessageStore.Entry(seq: seq, topic: "ingest-cbor", payload: Data([9]))]) == [])
+        #expect(store.available.value)
+        #expect(store.handoffs.value == 1) // for a running gateway to pick up what the earlier run left
+        let stored = store.peekBatch("a", maxRows: 10, maxPayloadBytes: .max)
+        #expect(stored.map(\.payload) == [Data(repeating: 1, count: 10), Data(repeating: 2, count: 10), Data([9])])
+        #expect(stored.last?.seq == seq)
+        #expect(store.nextSeq("a") == seq + 1)
+        store.close()
+    }
 }
 
 @Suite struct StoreAndForwardBufferTests {

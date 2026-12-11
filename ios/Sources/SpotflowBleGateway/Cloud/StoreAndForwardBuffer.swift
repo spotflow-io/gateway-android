@@ -53,7 +53,8 @@ final class BufferPool: @unchecked Sendable {
     /// Bytes held in RAM across all devices.
     var ramBytes: Int64 { ramUsed.current }
 
-    /// Reads in-memory counters without taking the locks held during database work.
+    /// Reads in-memory counters without taking the locks held during database work. Never opens the store,
+    /// nor tries again to open one that failed: `flashAvailable` turns true on the next use that does.
     func usageSnapshot() -> BufferUsage {
         BufferUsage(
             ramBytes: ramUsed.current,
