@@ -9,6 +9,8 @@ final class FakeLink: BleLink, @unchecked Sendable {
     private var values: [UUID: Data]
     private var readFailures: [UUID: any Error] = [:]
     private var hanging: Set<UUID> = []
+    private var hangingAll = false
+    private let released = Deferred<Void>()
     private var recorded: [String] = []
     private var written: [[Data]] = []
     private var listener: (any NotificationListener)?
@@ -59,9 +61,26 @@ final class FakeLink: BleLink, @unchecked Sendable {
         locked { values[characteristic] = nil }
     }
 
-    /// Reads of [characteristic] never settle.
+    /// Reads of [characteristic] hang, holding the queue like a real adapter's pending operation, until
+    /// `releaseHungCalls()` or until the caller is cancelled. Dropping the link does not end them, so that
+    /// the connection learns of the drop from `awaitDisconnect()` alone.
     func hangReads(of characteristic: UUID) {
         locked { _ = hanging.insert(characteristic) }
+    }
+
+    /// Every later call hangs like a hung read, as when the radio goes off and nothing says so: the first
+    /// holds the queue, and the others wait behind it.
+    func hangCalls() {
+        locked { hangingAll = true }
+    }
+
+    /// Hung calls go on, and later ones no longer hang.
+    func releaseHungCalls() {
+        locked {
+            hanging.removeAll()
+            hangingAll = false
+        }
+        released.complete(())
     }
 
     func drop() {
@@ -89,20 +108,18 @@ final class FakeLink: BleLink, @unchecked Sendable {
         await down.join()
     }
 
-    private func perform<T: Sendable>(_ call: String, _ body: () throws -> T) async throws -> T {
+    private func perform<T: Sendable>(_ call: String, hangs: Bool = false, _ body: () throws -> T) async throws -> T {
         try await queue.acquire()
         defer { queue.release() }
         locked { recorded.append(call) }
+        if hangs || locked({ hangingAll }) { try await released.value() }
         if down.isCompleted { throw BleLinkError(message: "device disconnected") }
         return try locked(body)
     }
 
     func read(_ ref: GattRef) async throws -> Data {
-        if locked({ hanging.contains(ref.characteristic) }) {
-            locked { recorded.append("read \(GattProfile.name(ref.characteristic))") }
-            try await awaitCancellation()
-        }
-        return try await perform("read \(GattProfile.name(ref.characteristic))") {
+        let hangs = locked { hanging.contains(ref.characteristic) }
+        return try await perform("read \(GattProfile.name(ref.characteristic))", hangs: hangs) {
             if let failure = readFailures[ref.characteristic] { throw failure }
             guard let value = values[ref.characteristic] else { throw BleLinkError(message: "no such characteristic", attStatus: 10) }
             return value

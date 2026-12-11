@@ -21,6 +21,11 @@ final class ManualClock: GatewayClock, @unchecked Sendable {
     /// How many tasks are sleeping on this clock.
     var sleeperCount: Int { locked { sleepers.count } }
 
+    /// How many tasks are sleeping until [deadline], e.g. on a timeout of their own.
+    func sleepersUntil(_ deadline: Int64) -> Int {
+        locked { sleepers.values.filter { $0.deadline == deadline }.count }
+    }
+
     func sleep(milliseconds: Int64) async throws {
         let (id, deadline) = locked { () -> (UInt64, Int64) in
             nextID += 1

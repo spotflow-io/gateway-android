@@ -202,8 +202,11 @@ import Testing
         defer { gateway.shutdown() }
         let link = FakeLink()
         link.hangReads(of: GattProfile.deviceID)
+        defer { link.releaseHungCalls() }
         let attachment = try gateway.attach(link)
-        try await eventually("the read is issued") { link.calls.contains("read Device ID") }
+        try await eventually("the read is issued and timed") {
+            link.calls.contains("read Device ID") && clock.sleepersUntil(LinkConnection.opTimeoutMilliseconds) == 1
+        }
         await clock.advance(by: LinkConnection.opTimeoutMilliseconds)
         let end = try await ended(attachment)
         #expect(end.reason == .failed)
@@ -248,10 +251,37 @@ import Testing
     @Test func turningBluetoothOffEndsEverySessionDisconnected() async throws {
         let gateway = gateway()
         defer { gateway.shutdown() }
-        let attachment = try gateway.attach(FakeLink())
-        try await ready(attachment)
+        // As when the radio goes off and nothing says so: no link reports its disconnect, and every call in
+        // flight or issued later hangs. One session is idle, the other is writing to its device.
+        let idle = FakeLink()
+        let writing = FakeLink(deviceID: "device-2")
+        defer {
+            idle.releaseHungCalls()
+            writing.releaseHungCalls()
+        }
+        let first = try gateway.attach(idle)
+        let second = try gateway.attach(writing)
+        try await ready(first)
+        try await ready(second)
+        platform.uplink("device-2").sendDesiredConfiguration(Data([7]))
+        writing.hangCalls()
+        try writing.send(.reportedConfiguration, Data([1]))
+        try await eventually("the write is in flight") { writing.calls.last == "write" }
+        idle.hangCalls()
+
         platform.turnBluetoothOff()
-        #expect(try await ended(attachment) == AttachmentEnd(.disconnected))
+        // Each session tries to turn its device's stream off, which never finishes: the cleanup gives up
+        // after its timeout.
+        try await eventually("both sessions wait for their stream to stop") {
+            clock.sleepersUntil(LinkConnection.stopStreamingTimeoutMilliseconds) == 2
+        }
+        await clock.advance(by: LinkConnection.stopStreamingTimeoutMilliseconds)
+        #expect(try await ended(first) == AttachmentEnd(.disconnected))
+        #expect(try await ended(second) == AttachmentEnd(.disconnected))
+        // The idle session's stop reached its link and hangs there; the other one's waits behind the write
+        // rather than overtaking it.
+        #expect(idle.calls.last == "disable")
+        #expect(writing.calls.last == "write")
     }
 
     @Test func shuttingDownDetachesEverythingAndRefusesNewAttachments() async throws {

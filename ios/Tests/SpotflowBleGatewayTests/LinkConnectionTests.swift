@@ -79,9 +79,12 @@ import Testing
     @Test func aCallThatTimesOutFailsTheConnection() async throws {
         let link = FakeLink()
         link.hangReads(of: GattProfile.deviceID)
+        defer { link.releaseHungCalls() }
         let (connection, _, clock) = await prepared(link)
         let read = Task { try await connection.readDeviceID() }
-        try await eventually("the read is issued") { link.calls.contains("read Device ID") }
+        try await eventually("the read is issued and timed") {
+            link.calls.contains("read Device ID") && clock.sleepersUntil(LinkConnection.opTimeoutMilliseconds) == 1
+        }
         await clock.advance(by: LinkConnection.opTimeoutMilliseconds)
         await #expect(throws: IOError.self) { try await read.value }
         #expect(connection.state.value == .failed)
@@ -91,6 +94,7 @@ import Testing
     @Test func aLinkThatDropsEndsThePendingCallAndTheConnection() async throws {
         let link = FakeLink()
         link.hangReads(of: GattProfile.deviceID)
+        defer { link.releaseHungCalls() }
         let (connection, _, _) = await prepared(link)
         let read = Task { try await connection.readDeviceID() }
         try await eventually("the read is issued") { link.calls.contains("read Device ID") }
