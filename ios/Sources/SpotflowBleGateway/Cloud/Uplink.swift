@@ -70,9 +70,9 @@ struct UplinkRefusedError: Error, CustomStringConvertible {
 }
 
 /// The connection ended while a publish was waiting for its acknowledgement, so it is unknown whether
-/// the broker got the message. [rejectedByBroker]: the broker closed the connection itself, and not for
-/// a reason of its own (such as shutting down or another client taking over), which suggests it objects
-/// to what was just sent. A connection lost to the network never sets it.
+/// the broker got the message. [rejectedByBroker]: the broker closed the connection itself, with no reason
+/// or not for a reason of its own (such as shutting down or another client taking over), which suggests it
+/// objects to what was just sent. A connection lost to the network, or ended by the gateway, never sets it.
 struct UplinkDisconnectedError: Error, CustomStringConvertible {
     let description: String
     let rejectedByBroker: Bool

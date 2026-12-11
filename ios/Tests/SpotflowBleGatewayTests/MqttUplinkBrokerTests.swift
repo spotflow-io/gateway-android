@@ -152,7 +152,9 @@ import Testing
         }
     }
 
-    @Test func aConnectionLostWithoutAWordDoesNotBlameTheMessage() async throws {
+    /// Like the Android gateway, a broker that hangs up on a message without a word is taken to object to
+    /// it, so a message it always hangs up on is dropped in the end instead of blocking the buffer.
+    @Test func aBrokerThatHangsUpWithoutAWordRejectsThePublish() async throws {
         let broker = try ScriptedBroker()
         defer { broker.stop() }
         let uplink = uplink(broker)
@@ -164,9 +166,26 @@ import Testing
             try await uplink.publish(topic: SpotflowTopics.ingest, payload: Data([1]))
             Issue.record("the publish succeeded")
         } catch let error as UplinkDisconnectedError {
-            #expect(!error.rejectedByBroker)
+            #expect(error.rejectedByBroker)
         }
         try await eventually("the loss is reported") { lost.isCompleted }
+    }
+
+    @Test func aDeliberateDisconnectDoesNotBlameThePendingPublish() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        let uplink = uplink(broker)
+        try await uplink.connect()
+        broker.answerPublishes(with: .ignore)
+        let publish = uplink.startPublish(topic: SpotflowTopics.ingest, payload: Data([1]))
+        try await eventually("published") { broker.receivedPublishes.count == 1 }
+        await uplink.disconnect() // the broker closes the connection on the DISCONNECT
+        do {
+            try await publish.value()
+            Issue.record("the publish succeeded")
+        } catch let error as UplinkDisconnectedError {
+            #expect(!error.rejectedByBroker)
+        }
     }
 
     @Test func aDeliberateDisconnectIsNotReportedAsLost() async throws {
@@ -216,25 +235,6 @@ import Testing
         await uplink.disconnect()
     }
 
-    @Test func publishingWhileDisconnectedFailsAtOnce() async throws {
-        let broker = try ScriptedBroker()
-        defer { broker.stop() }
-        await #expect(throws: UplinkDisconnectedError.self) {
-            try await uplink(broker).publish(topic: SpotflowTopics.ingest, payload: Data([1]))
-        }
-    }
-
-    /// Against Spotflow's production broker, over TLS: a made-up key must get the broker's answer (bad
-    /// credentials), which proves TLS (with SNI) and MQTT work end to end. Needs the network, so it runs
-    /// only with SPOTFLOW_BROKER_TESTS=1.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPOTFLOW_BROKER_TESTS"] == "1"))
-    func theProductionBrokerAnswersOverTls() async throws {
-        let uplink = MqttUplink(
-            deviceID: "ios-gateway-test",
-            credentials: StaticIngestKey("not-a-real-key"),
-            config: MqttConfig(endpoint: .production)
-        )
-        await #expect(throws: MqttAuthError.self) { try await uplink.connect() }
     /// No answer is not a refusal: the connection is likely half-open, so it is dropped for the drain loop
     /// to make a new one and subscribe again there.
     @Test func anUnansweredSubscriptionDropsTheConnection() async throws {
@@ -261,6 +261,25 @@ import Testing
         await uplink.disconnect()
     }
 
+    @Test func publishingWhileDisconnectedFailsAtOnce() async throws {
+        let broker = try ScriptedBroker()
+        defer { broker.stop() }
+        await #expect(throws: UplinkDisconnectedError.self) {
+            try await uplink(broker).publish(topic: SpotflowTopics.ingest, payload: Data([1]))
+        }
+    }
+
+    /// Against Spotflow's production broker, over TLS: a made-up key must get the broker's answer (bad
+    /// credentials), which proves TLS (with SNI) and MQTT work end to end. Needs the network, so it runs
+    /// only with SPOTFLOW_BROKER_TESTS=1.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPOTFLOW_BROKER_TESTS"] == "1"))
+    func theProductionBrokerAnswersOverTls() async throws {
+        let uplink = MqttUplink(
+            deviceID: "ios-gateway-test",
+            credentials: StaticIngestKey("not-a-real-key"),
+            config: MqttConfig(endpoint: .production)
+        )
+        await #expect(throws: MqttAuthError.self) { try await uplink.connect() }
     }
 
     @Test func anUnreachableBrokerFailsToConnect() async throws {

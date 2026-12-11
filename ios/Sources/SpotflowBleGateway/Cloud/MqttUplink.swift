@@ -206,6 +206,9 @@ private final class ClientSession: @unchecked Sendable {
     private var readyFlag = false
     /// Set once the client has started connecting: from then on it reports a disconnect in the end.
     private var started = false
+    /// Set once the gateway gave up on this client: whatever ends its connection then is not the broker's
+    /// objection to a message.
+    private var discarded = false
     /// Set once the connection has ended: nothing registered after that would ever be answered.
     private var lostFlag = false
     private var otaSubscribedFlag = false
@@ -347,6 +350,7 @@ private final class ClientSession: @unchecked Sendable {
     func discard() {
         let started = lock.withLock { () -> Bool in
             readyFlag = false
+            discarded = true
             return self.started
         }
         // A client that has started connecting reports its disconnect in the end, also when its state does
@@ -441,7 +445,7 @@ private final class ClientSession: @unchecked Sendable {
     }
 
     private func onDisconnected(_ error: (any Error)?) {
-        let (wasReady, pending, reason) = lock.withLock { () -> (Bool, [Deferred<Void>], CocoaMQTTDISCONNECTReasonCode?) in
+        let (wasReady, wasDiscarded, pending, reason) = lock.withLock { () -> (Bool, Bool, [Deferred<Void>], CocoaMQTTDISCONNECTReasonCode?) in
             let wasReady = readyFlag
             readyFlag = false
             lostFlag = true
@@ -449,9 +453,9 @@ private final class ClientSession: @unchecked Sendable {
             publishes.removeAll()
             subscriptions.removeAll()
             unsubscriptions.removeAll()
-            return (wasReady, pending, brokerReason)
+            return (wasReady, discarded, pending, brokerReason)
         }
-        let rejected = reason != nil && !Self.isBrokersOwnReason(reason)
+        let rejected = !wasDiscarded && Self.isBrokersObjection(reason, error)
         let name = reason.map { reasonName($0.rawValue) } ?? error.map(describe) ?? "connection closed"
         connected.fail(MqttConnectError(description: "MQTT connection failed (\(name))"))
         for answer in pending {
@@ -464,10 +468,30 @@ private final class ClientSession: @unchecked Sendable {
         }
     }
 
+    /// Whether the broker ended the connection, given its DISCONNECT's [reason] if it sent one and the
+    /// [error] the socket closed with, in a way that suggests it objects to what the client sent: with a
+    /// reason that is not one of its own, or by closing the socket without a word, as the Android gateway
+    /// takes it too. A connection lost to the network (reset, timed out) or ended by the client is not.
+    private static func isBrokersObjection(_ reason: CocoaMQTTDISCONNECTReasonCode?, _ error: (any Error)?) -> Bool {
+        if let reason { return !isBrokersOwnReason(reason) }
+        return isClosedByPeer(error)
+    }
+
+    /// Whether the socket closed because the broker closed it: the socket reports
+    /// `MGCDAsyncSocketClosedError` for an orderly close by the peer (end of stream, or TLS close_notify),
+    /// and an error of its own for a reset or timeout. Over TLS, a peer that closes the TCP connection
+    /// without close_notify cannot be told apart from a reset: such a close is not counted.
+    private static func isClosedByPeer(_ error: (any Error)?) -> Bool {
+        guard let error else { return false } // closed by the client (e.g. a missed PINGRESP)
+        let nsError = error as NSError
+        // MqttCocoaAsyncSocket's MGCDAsyncSocketErrorDomain and MGCDAsyncSocketClosedError; the module is
+        // not imported, as this package does not depend on it directly.
+        return nsError.domain == "MGCDAsyncSocketErrorDomain" && nsError.code == 7
+    }
+
     /// Whether the broker ended the connection for a reason of its own, as opposed to objecting to what the
-    /// client sent. A broker that closes the socket without saying why is not given that benefit.
-    private static func isBrokersOwnReason(_ reason: CocoaMQTTDISCONNECTReasonCode?) -> Bool {
-        guard let reason else { return false }
+    /// client sent.
+    private static func isBrokersOwnReason(_ reason: CocoaMQTTDISCONNECTReasonCode) -> Bool {
         switch reason {
         case .normalDisconnection, .serverBusy, .serverShuttingDown, .keepAliveTimeout, .sessionTakenOver,
              .administrativeAction, .useAnotherServer, .serverMoved, .connectionRateExceeded, .maximumConnectTime,
