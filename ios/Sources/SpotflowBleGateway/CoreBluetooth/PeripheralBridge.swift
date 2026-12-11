@@ -12,6 +12,10 @@ import Foundation
 /// func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
 ///     bridges[peripheral.identifier]?.peripheralDidDisconnect(error: error)
 /// }
+///
+/// func centralManagerDidUpdateState(_ central: CBCentralManager) {
+///     for bridge in bridges.values { bridge.centralDidUpdateState(central.state) }
+/// }
 /// ```
 ///
 /// ## Host contract
@@ -23,8 +27,10 @@ import Foundation
 ///    ``runExclusive(_:)`` while attached, which serializes them with the gateway's, and keep them short: a
 ///    gateway operation has 10 s, counted from when it is issued, so also while it waits for the app's.
 /// 3. The app owns connecting, discovery of the Spotflow service and reconnecting. It forwards the
-///    central's disconnect callback to ``peripheralDidDisconnect(error:)``. After reconnecting, it attaches
-///    a fresh ``link()``. The bridge discovers the service's characteristics itself if the app has not.
+///    central's disconnect callback to ``peripheralDidDisconnect(error:)`` and its state changes to
+///    ``centralDidUpdateState(_:)``: iOS usually reports no disconnect when Bluetooth turns off, and an
+///    operation pending then would never finish. After reconnecting, it attaches a fresh ``link()``. The
+///    bridge discovers the service's characteristics itself if the app has not.
 /// 4. Writes without response are flow-controlled: each frame waits for `canSendWriteWithoutResponse`.
 public final class PeripheralBridge: NSObject, CBPeripheralDelegate, @unchecked Sendable {
     public let peripheral: CBPeripheral
@@ -82,10 +88,14 @@ public final class PeripheralBridge: NSObject, CBPeripheralDelegate, @unchecked 
     }
 
     /// A link over the current connection. Call once it is connected and the Spotflow service has been
-    /// discovered; after a reconnect, call again for a fresh one.
+    /// discovered; after a reconnect, call again for a fresh one. A link of a peripheral that is not
+    /// connected is down from the start.
     public func link() -> any BleLink {
+        // A connection the peripheral no longer has ended, whether or not the app said so.
+        let connected = onQueue { $0.state == .connected }
+        if !connected { connectionEnded() }
         let current = lock.withLock { () -> Connection in
-            if connection.down.isCompleted { connection = Connection() }
+            if connected && connection.down.isCompleted { connection = Connection() }
             return connection
         }
         return BridgeLink(bridge: self, connection: current, peripheralID: peripheral.identifier)
@@ -94,13 +104,28 @@ public final class PeripheralBridge: NSObject, CBPeripheralDelegate, @unchecked 
     /// Call from `centralManager(_:didDisconnectPeripheral:error:)` (and its reconnecting variant): every
     /// link of the connection drops, and pending operations fail.
     public func peripheralDidDisconnect(error: (any Error)? = nil) {
-        let (current, operation) = lock.withLock { () -> (Connection, PendingOperation?) in
+        connectionEnded()
+    }
+
+    /// Call from `centralManagerDidUpdateState(_:)` with the central's state. Any state but `.poweredOn`
+    /// ends the connection like ``peripheralDidDisconnect(error:)``: when Bluetooth turns off, iOS usually
+    /// does not report each peripheral's disconnect.
+    public func centralDidUpdateState(_ state: CBManagerState) {
+        if state != .poweredOn { connectionEnded() }
+    }
+
+    /// Drops the links of the current connection, or of [ended] only if it is still the current one, and
+    /// fails the pending operation.
+    private func connectionEnded(_ ended: Connection? = nil) {
+        let dropped = lock.withLock { () -> (connection: Connection, operation: PendingOperation?)? in
+            if let ended, ended !== connection { return nil }
             subscriptions = subscriptions.filter { $0.value.connection !== connection }
             defer { pending = nil }
-            return (connection, pending)
+            return (connection: connection, operation: pending)
         }
-        current.down.complete(())
-        operation?.result.fail(BleLinkError(message: "device disconnected"))
+        guard let dropped else { return }
+        dropped.connection.down.complete(())
+        dropped.operation?.result.fail(BleLinkError(message: "device disconnected"))
         readyToSend.notify()
     }
 
@@ -181,6 +206,9 @@ public final class PeripheralBridge: NSObject, CBPeripheralDelegate, @unchecked 
     /// waiting for still holds the queue until it settles or the link drops. Takes its place in the queue
     /// before anything suspends, so operations run in the order they were issued.
     private func run(on connection: Connection, _ body: @escaping @Sendable () async throws -> Data) async throws -> Data {
+        // A peripheral that is no longer connected has ended the connection, whether or not the app said
+        // so: an operation pending on it would never finish, and would hold the queue.
+        if !onQueue({ $0.state == .connected }) { connectionEnded(connection) }
         let result = Deferred<Data>()
         operations.enqueue {
             do {

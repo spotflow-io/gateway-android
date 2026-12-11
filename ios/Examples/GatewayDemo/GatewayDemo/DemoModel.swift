@@ -140,6 +140,18 @@ final class DemoModel: NSObject, ObservableObject {
 extension DemoModel: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         bluetoothState = central.state
+        // Turning Bluetooth off disconnects every peripheral, usually without didDisconnectPeripheral.
+        for bridge in bridges.values { bridge.centralDidUpdateState(central.state) }
+        if central.state == .poweredOn {
+            // Pending connects did not survive Bluetooth turning off either.
+            for id in wanted {
+                guard let peripheral = peripherals[id], peripheral.state == .disconnected else { continue }
+                devices[id]?.connection = .connecting
+                central.connect(peripheral)
+            }
+        } else {
+            for id in devices.keys { devices[id]?.connection = .idle }
+        }
         if autoStart && !running && central.state == .poweredOn && gateway == nil { start() }
         scan()
     }

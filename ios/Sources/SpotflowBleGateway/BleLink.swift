@@ -19,7 +19,8 @@ import Foundation
 /// - **Ready when attached.** Attach a link once its connection is up and the Spotflow service is
 ///   discovered: the gateway only uses the operations exposed here.
 /// - **Disconnects.** When the link drops, ``awaitDisconnect()`` returns and the adapter fails every call
-///   still pending. Attach a fresh link once the host has reconnected.
+///   still pending. That includes Bluetooth turning off, for which CoreBluetooth usually reports no
+///   disconnect of each peripheral. Attach a fresh link once the host has reconnected.
 ///
 /// For a `CBPeripheral` the app holds itself, ``PeripheralBridge`` provides the link.
 public protocol BleLink: AnyObject, Sendable {

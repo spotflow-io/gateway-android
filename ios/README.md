@@ -57,17 +57,24 @@ for await state in attachment.stateUpdates { print(state) }   // starting, ready
 func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
     bridges[peripheral.identifier]?.peripheralDidDisconnect(error: error)  // the attachment ends DISCONNECTED
 }
+
+func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    // iOS usually reports no disconnect when Bluetooth turns off: anything but .poweredOn drops the links.
+    for bridge in bridges.values { bridge.centralDidUpdateState(central.state) }
+}
 ```
 
 - **One link is one connection.** When it drops, the attachment ends (`.disconnected`); attach a fresh
-  `bridge.link()` after reconnecting. Buffered data keeps uploading in the meantime.
+  `bridge.link()` after reconnecting. Buffered data keeps uploading in the meantime. Forward both the
+  disconnect and the central's state to the bridge: a bridge that misses Bluetooth turning off keeps its
+  operations pending, and the attachments of the next connection wait behind them until they time out.
 - **How an attachment ends:** `.detached` (`attachment.detach()` or `gateway.shutdown()`), `.replaced` (the same
   peripheral was attached again), `.disconnected`, or `.failed` with a `DeviceError`: `pairingRequired` when the
   device needs an encrypted link (iOS shows its pairing alert on the first encrypted read; after a device reset,
   forget the device in Settings › Bluetooth), `authRejected`, `duplicateDevice`, `deviceIngestKey`, `bluetooth`.
 - **Own BLE library?** Implement `BleLink` over it instead of using `PeripheralBridge`: reads, writes without
-  response (flow-controlled, never split), enabling and disabling notifications, and the disconnect. Its
-  contract is documented on the protocol.
+  response (flow-controlled, never split), enabling and disabling notifications, and the disconnect, also when
+  Bluetooth turns off. Its contract is documented on the protocol.
 - **Diagnostics:** `gateway.diagnosticsSnapshot()` reports each device's relay and cloud state, message counters,
   OTA progress, and the buffer usage, from memory only.
 - **Options:** `GatewayOptions` sets the broker endpoint, the RAM (1 MiB) and flash (49 MiB) buffer sizes, OTA,
