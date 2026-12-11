@@ -92,4 +92,28 @@ import Testing
         await #expect(throws: ArtifactDownloadError.self) { try await cache.open(url: "https://example.com/a", secret: "s") }
         #expect(downloader.downloadCount == 1)
     }
+
+    @Test func anArtifactWhoseFileIsGoneIsDownloadedAgainAndTheNewOneKept() async throws {
+        let downloader = FakeDownloader()
+        downloader.serve("https://example.com/a", Data([1, 2, 3]))
+        let cache = ArtifactCache(root: temporaryDirectory(), downloader: downloader, maxArtifactBytes: 100)
+        let first = try await cache.open(url: "https://example.com/a", secret: "s")
+        try FileManager.default.removeItem(at: first.file)
+
+        let second = try await cache.open(url: "https://example.com/a", secret: "s")
+        #expect(downloader.downloadCount == 2)
+        #expect(second.file != first.file)
+        #expect(try Data(contentsOf: second.file) == Data([1, 2, 3]))
+
+        // A transfer still on the first one fails to read it: the second one stays.
+        cache.invalidate(first)
+        #expect(try await cache.open(url: "https://example.com/a", secret: "s").file == second.file)
+        #expect(downloader.downloadCount == 2)
+        #expect(FileManager.default.fileExists(atPath: second.file.path))
+
+        cache.invalidate(second)
+        #expect(!FileManager.default.fileExists(atPath: second.file.path))
+        #expect(try await cache.open(url: "https://example.com/a", secret: "s").size == 3)
+        #expect(downloader.downloadCount == 3)
+    }
 }

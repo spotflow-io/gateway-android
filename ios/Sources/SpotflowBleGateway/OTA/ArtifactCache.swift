@@ -9,7 +9,10 @@ import Foundation
 /// - a download runs in a task of its own, not in the request that started it, so it carries on when the
 ///   device times out or disconnects, and a later OPEN finds it done (or joins it);
 /// - several devices updating to the same artifact share one download;
-/// - a failed download is not remembered: the next OPEN tries again.
+/// - a failed download is not remembered: the next OPEN tries again;
+/// - nor is an artifact whose file was deleted behind the cache's back (iOS purges Caches when storage
+///   runs low, and a gateway that replaces this one deletes its directory): the next OPEN downloads it
+///   again, as does the one after a READ that could not read it (see `invalidate`).
 ///
 /// At most `maxEntries` artifacts are kept; the least recently opened go first. Artifacts are not kept
 /// across gateway runs: each cache keeps its files in a directory of its own under the shared root, which
@@ -22,7 +25,7 @@ final class ArtifactCache: @unchecked Sendable {
         let file: URL
         let size: Int64
 
-        /// Reads [count] bytes at [offset]; throws if the file is gone (evicted).
+        /// Reads [count] bytes at [offset]; throws if the file is gone (evicted, or deleted behind the cache's back).
         func read(offset: Int64, count: Int) throws -> Data {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
@@ -74,6 +77,29 @@ final class ArtifactCache: @unchecked Sendable {
     /// Returns the artifact at [url], downloading it unless it is here already or on its way. Throws
     /// `ArtifactDownloadError` with the status for the device.
     func open(url: String, secret: String) async throws -> Artifact {
+        let artifact = try await openEntry(url: url, secret: secret)
+        // Deleted behind the cache's back: downloaded again rather than handed out to fail every READ.
+        guard !FileManager.default.fileExists(atPath: artifact.file.path) else { return artifact }
+        Log.w(Self.category, "OTA artifact file gone, downloading it again")
+        invalidate(artifact)
+        return try await openEntry(url: url, secret: secret)
+    }
+
+    /// Forgets [artifact] and deletes its file, so that the next `open` downloads it again: for an artifact
+    /// that can no longer be read whole, its file deleted or damaged behind the cache's back. Does nothing
+    /// if the artifact is no longer here (evicted, or replaced already by a newer download, which stays).
+    func invalidate(_ artifact: Artifact) {
+        let removed = lock.withLock { () -> Bool in
+            guard let match = entries.first(where: { Self.completed($0.value.download)?.file == artifact.file }) else {
+                return false
+            }
+            entries.removeValue(forKey: match.key)
+            return true
+        }
+        if removed { try? FileManager.default.removeItem(at: artifact.file) }
+    }
+
+    private func openEntry(url: String, secret: String) async throws -> Artifact {
         let key = Self.key(url, secret)
         let entry = try lock.withLock { () -> Entry in
             // A download started now would outlive the gateway, into a directory being deleted.
@@ -115,6 +141,7 @@ final class ArtifactCache: @unchecked Sendable {
 
     /// Must hold the lock.
     private func startDownload(key: String, url: String, secret: String) -> Entry {
+        let directory = self.directory
         let file = directory.appendingPathComponent("artifact-\(nextFile)")
         nextFile += 1
         let download = Deferred<Artifact>()
@@ -125,7 +152,9 @@ final class ArtifactCache: @unchecked Sendable {
             await prepared.value
             let started = Date()
             do {
-                try Task.checkCancellation()
+                try Task.checkCancellation() // cleared: the directory is being deleted
+                // Every time: the directory may have been deleted since, with the files in it.
+                Self.createDirectory(directory)
                 let size = try await downloader.download(url: url, secret: secret, maxBytes: maxBytes, target: file)
                 Log.i(Self.category, "OTA artifact downloaded: \(size) bytes in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
                 self?.evictOverflow(arriving: key)
@@ -150,14 +179,18 @@ final class ArtifactCache: @unchecked Sendable {
             for item in earlier where item.lastPathComponent != directory.lastPathComponent {
                 try? fileManager.removeItem(at: item)
             }
-            var attributes: [FileAttributeKey: Any] = [:]
-            #if os(iOS)
-            attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
-            #endif
-            try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: attributes)
         }
         prepared = task
         return task
+    }
+
+    /// Creates [directory] (and the root) unless it exists.
+    private static func createDirectory(_ directory: URL) {
+        var attributes: [FileAttributeKey: Any] = [:]
+        #if os(iOS)
+        attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
+        #endif
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: attributes)
     }
 
     /// Makes room for the artifact [arriving] (whose download is about to complete): keeps at most

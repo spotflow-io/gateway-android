@@ -73,9 +73,11 @@ final class ArtifactServer: @unchecked Sendable {
             do {
                 data = try artifact.read(offset: Int64(offset), count: count)
             } catch {
-                // Evicted from the cache meanwhile: the device reopens, which downloads it again.
+                // Evicted from the cache meanwhile, or deleted or damaged behind its back. The device reopens,
+                // which downloads it again once the cache has forgotten it.
                 Log.w(Self.category, "artifact for \(deviceID) no longer readable: \(describe(error))")
                 _ = lock.withLock { removeTransfer(header.transferID) }
+                cache.invalidate(artifact)
                 return ArtifactProtocol.status(header, .transientFailure)
             }
             onProgress(FirmwareTransfer(sizeBytes: artifact.size, lastReadEndOffsetBytes: Int64(offset) + Int64(count)))
