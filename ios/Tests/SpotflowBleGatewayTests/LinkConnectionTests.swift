@@ -156,7 +156,10 @@ import Testing
     @Test func aStateCellWakesThoseWaitingForAMatch() async throws {
         let cell = StateCell(0)
         let waiter = Task { try await cell.first { $0 >= 2 } }
+        // Waiting before the values change, so that it is woken rather than finding a match at once.
+        try await eventually("the waiter waits") { cell.waiterCount == 1 }
         cell.value = 1
+        #expect(cell.waiterCount == 1)
         cell.value = 3
         #expect(try await waiter.value == 3)
     }

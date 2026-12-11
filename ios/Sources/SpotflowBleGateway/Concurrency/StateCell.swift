@@ -23,6 +23,11 @@ final class StateCell<Value: Sendable>: @unchecked Sendable {
         set { update { $0 = newValue } }
     }
 
+    /// How many are waiting in `first(where:)`.
+    var waiterCount: Int {
+        lock.withLock { waiters.count }
+    }
+
     /// Changes the value under the lock, then wakes whoever waits for it.
     func update(_ change: (inout Value) -> Void) {
         let (value, woken) = lock.withLock { () -> (Value, [Waiter]) in
