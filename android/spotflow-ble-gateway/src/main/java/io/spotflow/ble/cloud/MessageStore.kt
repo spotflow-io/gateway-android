@@ -7,6 +7,7 @@ import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.SystemClock
 import androidx.core.database.sqlite.transaction
 import io.spotflow.ble.Slog
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +36,8 @@ import kotlinx.coroutines.flow.update
  * The database is opened on first use — never by the constructor, which may run on the main thread — and
  * on that first open, buffers left in the per-device files of earlier versions are moved into the shared
  * database. If it cannot be opened (e.g. storage is full or failing), the store reports itself
- * unavailable ([available]), holds nothing and refuses writes: the gateway then buffers in RAM only.
+ * unavailable ([available]), holds nothing and refuses writes: the gateway then buffers in RAM only. A later
+ * use tries to open it again, at most every [RETRY_MIN_MS] at first and backing off to [RETRY_MAX_MS].
  *
  * All operations are synchronized. Within a process the gateway shares one instance ([acquire]), so its
  * counters always match the database.
@@ -47,6 +49,8 @@ internal class MessageStore(
     context: Context,
     maxBytes: Long,
     private val rowOverheadBytes: Long = ROW_OVERHEAD_BYTES,
+    /** Times the retries of a failed open, in milliseconds. */
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
 
     /** A pending publish, identified within its device by its sequence number. */
@@ -80,16 +84,20 @@ internal class MessageStore(
     }
 
     private var db: SQLiteDatabase? = null
-    private var openAttempted = false
+    private var closed = false
+    /** When the last attempt to open the database failed, if it did, and how long to wait from then. */
+    private var failedAt: Long? = null
+    private var retryDelay = RETRY_MIN_MS
 
     private val _available = MutableStateFlow(true)
 
-    /** False once the database turned out to be unusable; the gateway then buffers in RAM only. */
+    /** False while the database is unusable; the gateway then buffers in RAM only. */
     val available: StateFlow<Boolean> = _available
 
     /**
-     * Counts the times a gateway that was shut down handed data over to this store (see [handedOver]). A
-     * gateway that is still running watches it to pick that data up.
+     * Counts the times data on flash was left for a running gateway to upload: handed over by a gateway that
+     * was shut down (see [handedOver]), or found once the database could be opened after failing to (left by
+     * an earlier run). A gateway that is still running watches it to pick that data up.
      */
     val handoffs: StateFlow<Int> get() = _handoffs
     private val _handoffs = MutableStateFlow(0)
@@ -248,31 +256,70 @@ internal class MessageStore(
     fun close() {
         helper.close()
         db = null
-        openAttempted = true // closed for good: behaves like an unavailable store from here on
+        closed = true // for good: behaves like an unavailable store from here on
     }
 
     /**
      * The database, opened on first use. Must hold the monitor. Returns null if it cannot be used — the
-     * store then behaves as empty and refuses writes.
+     * store then behaves as empty and refuses writes, and a call after the retry delay tries to open it
+     * again. Never called by what reads only the counters ([bytes]), which may run on the main thread.
      */
     private fun database(): SQLiteDatabase? {
-        if (openAttempted) return db
-        openAttempted = true
+        db?.let { return it }
+        if (closed) return null
+        val now = clock()
+        if (failedAt?.let { now - it < retryDelay } == true) return null
         try {
             val opened = helper.writableDatabase
             migrateLegacyFiles(opened)
+            // Every device numbered so far was numbered without the database, as if it were empty: from 1.
+            if (nextSeqByDevice.isNotEmpty()) renumber(opened, below = 1, nextSeqByDevice.keys)
             resync(opened)
             db = opened
         } catch (e: RuntimeException) { // SQLiteException, or whatever a failing disk makes the framework throw
-            Slog.w(TAG, "flash buffer unavailable, buffering in RAM only: ${e.message}")
+            retryDelay = if (failedAt == null) RETRY_MIN_MS else (retryDelay * 2).coerceAtMost(RETRY_MAX_MS)
+            failedAt = now
+            Slog.w(TAG, "flash buffer unavailable, buffering in RAM only; trying again in ${retryDelay / 1000} s: ${e.message}")
             runCatching { helper.close() }
             bytesByDevice.clear()
             rowsByDevice.clear()
             totalBytes = 0
             totalRows = 0
             _available.value = false
+            return null
+        }
+        if (failedAt != null) {
+            Slog.i(TAG, "flash buffer available again")
+            failedAt = null
+            _available.value = true
+            // What an earlier run left here was not found when the gateway started: have it picked up now.
+            _handoffs.update { it + 1 }
         }
         return db
+    }
+
+    /**
+     * Moves the messages stored for [deviceIds] below [below], keeping their order, unless they are below it
+     * already. For devices numbered from [below] on while the database could not be opened: what an earlier
+     * run left of them is older, so it has to stay ahead, and no number may be used twice.
+     */
+    private fun renumber(db: SQLiteDatabase, below: Long, deviceIds: Collection<String>) {
+        db.transaction {
+            for (deviceId in deviceIds) {
+                val (lowest, highest, rows) = db.rawQuery(
+                    "SELECT COALESCE(MIN(seq), 0), COALESCE(MAX(seq), 0), COUNT(*) FROM q WHERE device = ?",
+                    arrayOf(deviceId),
+                ).use { c ->
+                    c.moveToFirst()
+                    Triple(c.getLong(0), c.getLong(1), c.getLong(2))
+                }
+                if (rows == 0L || highest < below) continue
+                // Below the lowest stored too, so that no row takes a number another one still has.
+                val shift = highest - minOf(below, lowest) + 1
+                db.execSQL("UPDATE q SET seq = seq - ? WHERE device = ?", arrayOf<Any>(shift, deviceId))
+                Slog.i(TAG, "renumbered $rows stored message(s) of $deviceId ahead of newer ones")
+            }
+        }
     }
 
     private fun insert(db: SQLiteDatabase, deviceId: String, entry: Entry): Boolean {
@@ -431,6 +478,10 @@ internal class MessageStore(
          * vary — that keeps the limit honest when payloads are only a few dozen bytes.
          */
         const val ROW_OVERHEAD_BYTES = 96L
+
+        /** How long after a failed open the database is tried again, doubling with every failure up to the max. */
+        const val RETRY_MIN_MS = 30_000L
+        const val RETRY_MAX_MS = 5 * 60_000L
 
         fun suppliedKeyQueue(deviceId: String): String = SUPPLIED_PREFIX + deviceId
 

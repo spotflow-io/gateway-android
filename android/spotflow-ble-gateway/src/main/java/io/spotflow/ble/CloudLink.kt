@@ -198,7 +198,8 @@ internal class CloudLink(
             authBackoff *= 2
         }
         var window = MAX_WINDOW
-        var failingSeq = -1L
+        // null rather than a made-up number: the store may renumber messages below 1 (see MessageStore).
+        var failingSeq: Long? = null
         var failures = 0
         // Set by every new connection: the session metadata in effect has to be published on it first.
         var restoreContext = false

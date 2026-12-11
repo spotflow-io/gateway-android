@@ -35,6 +35,9 @@ API is unchanged; two fixes from the iOS port are below.
   cache, or a restarted gateway deleted the files of the one it replaced while that one still served a
   device) is downloaded again. Before, every read of it failed until the gateway restarted, so the device
   never finished its update.
+- Android: the flash buffer is tried again (after 30 s, backing off to 5 min) when it cannot be opened,
+  e.g. while storage is full. Before, one failure left the gateway buffering in RAM only until it
+  restarted. `flashAvailable` turns true again, and data an earlier run left is uploaded.
 
 ## 0.4.3
 

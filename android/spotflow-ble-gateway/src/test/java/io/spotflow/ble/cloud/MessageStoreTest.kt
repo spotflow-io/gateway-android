@@ -11,6 +11,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class MessageStoreTest {
@@ -192,6 +193,70 @@ class MessageStoreTest {
         assertTrue(store.storedDeviceIds().isEmpty())
         assertNull(store.peek("a"))
         assertEquals("sequence numbers still work, for the RAM tier", listOf(1L, 2L), listOf(store.nextSeq("a"), store.nextSeq("a")))
+    }
+
+    /** E.g. storage that was full at start: the flash buffer becomes usable later. */
+    @Test
+    fun `a database that cannot be opened is tried again later`() {
+        val blocker = context.getDatabasePath("spotflow_buffer.db").apply { mkdirs() }
+        var now = 0L
+        store = MessageStore(context, 10_000, 0) { now }
+        assertNull(put("a", 1, 10))
+        assertFalse(store.available.value)
+        blocker.deleteRecursively()
+        assertNull("not before the retry delay", put("a", 1, 10))
+
+        now += MessageStore.RETRY_MIN_MS
+        assertEquals(emptySet<String>(), put("a", 1, 10))
+        assertTrue(store.available.value)
+        assertEquals(1L, store.count("a"))
+    }
+
+    @Test
+    fun `the retry delay grows while the database stays unusable`() {
+        val blocker = context.getDatabasePath("spotflow_buffer.db").apply { mkdirs() }
+        var now = 0L
+        store = MessageStore(context, 10_000, 0) { now }
+        assertNull(put("a", 1, 10))
+        now += MessageStore.RETRY_MIN_MS
+        assertNull("fails again: the next try waits twice as long", put("a", 1, 10))
+        blocker.deleteRecursively()
+        now += MessageStore.RETRY_MIN_MS
+        assertNull(put("a", 1, 10))
+        now += MessageStore.RETRY_MIN_MS
+        assertEquals(emptySet<String>(), put("a", 1, 10))
+    }
+
+    /**
+     * Messages numbered while the database could not be opened start from 1, as for an empty queue. What an
+     * earlier run stored for the device is older: it stays ahead, and keeps its own numbers apart.
+     */
+    @Test
+    fun `what an earlier run stored stays ahead of what was numbered without the database`() {
+        open(maxBytes = 10_000)
+        put("a", 1, 10); put("a", 2, 10)
+        store.close()
+        val file = context.getDatabasePath("spotflow_buffer.db")
+        val away = File(file.parentFile, "away.db")
+        assertTrue(file.renameTo(away))
+        file.mkdirs()
+
+        var now = 0L
+        store = MessageStore(context, 10_000, 0) { now }
+        assertTrue(store.storedDeviceIds().isEmpty())
+        val seq = store.nextSeq("a")
+        assertEquals(1L, seq)
+        file.deleteRecursively()
+        assertTrue(away.renameTo(file))
+        now += MessageStore.RETRY_MIN_MS
+
+        assertEquals(emptySet<String>(), store.enqueueAll("a", listOf(MessageStore.Entry(seq, "t", payload(9, 1)))))
+        assertTrue(store.available.value)
+        assertEquals("for a running gateway to pick up what the earlier run left", 1, store.handoffs.value)
+        val stored = store.peekBatch("a", maxRows = 10, maxPayloadBytes = Long.MAX_VALUE)
+        assertEquals(listOf(1, 2, 9), stored.map { it.payload[0].toInt() })
+        assertEquals(seq, stored.last().seq)
+        assertEquals(seq + 1, store.nextSeq("a"))
     }
 
     @Test
