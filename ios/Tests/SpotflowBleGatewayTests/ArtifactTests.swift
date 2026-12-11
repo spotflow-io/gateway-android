@@ -2,8 +2,7 @@ import Foundation
 import Testing
 @testable import SpotflowBleGateway
 
-/// `HTTPArtifactDownloader` against a local HTTP server. Serialized like the broker tests: starting a
-/// server blocks a thread, which tests running alongside need on a runner with few cores.
+/// `HTTPArtifactDownloader` against a local HTTP server. Serialized like the broker tests.
 @Suite(.serialized) struct HTTPArtifactDownloaderTests {
     let server: ScriptedHTTPServer
     let target = temporaryDirectory().appendingPathComponent("artifact")
@@ -13,8 +12,8 @@ import Testing
         return downloader
     }()
 
-    init() throws {
-        server = try ScriptedHTTPServer()
+    init() async throws {
+        server = try await ScriptedHTTPServer.start()
     }
 
     /// What [download] failed with, as the device would be told.

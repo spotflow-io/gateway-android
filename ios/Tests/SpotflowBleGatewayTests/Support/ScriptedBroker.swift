@@ -47,15 +47,16 @@ final class ScriptedBroker: @unchecked Sendable {
     private var subscriptions: [String] = []
     private var acknowledged: [UInt16] = []
 
-    init() throws {
+    /// A broker listening on a free local port.
+    static func start() async throws -> ScriptedBroker {
+        let broker = try ScriptedBroker()
+        await startListening(broker.listener, on: broker.queue)
+        return broker
+    }
+
+    private init() throws {
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-        let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { state in
-            if case .ready = state { ready.signal() }
-        }
-        listener.start(queue: queue)
-        _ = ready.wait(timeout: .now() + 5)
     }
 
     var port: Int { Int(listener.port?.rawValue ?? 0) }

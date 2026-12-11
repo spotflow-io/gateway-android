@@ -15,7 +15,7 @@ import Testing
     }
 
     @Test func connectsAsTheDeviceWithTheIngestKeyAndSubscribes() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         try await uplink.connect()
@@ -32,7 +32,7 @@ import Testing
 
     /// The Spotflow broker assigns the client identifier itself, so the gateway leaves it to it.
     @Test func theBrokerAssignsTheClientIdentifier() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         broker.assignClientIdentifier("device-1")
         let uplink = uplink(broker)
@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test func aBrokerThatAssignsNoClientIdentifierIsRefused() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         broker.assignClientIdentifier(nil)
         let uplink = uplink(broker)
@@ -52,21 +52,21 @@ import Testing
     }
 
     @Test func aRejectedKeyIsAnAuthError() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         broker.answerConnect(with: 0x86) // Bad User Name or Password
         await #expect(throws: MqttAuthError.self) { try await uplink(broker).connect() }
     }
 
     @Test func anotherRefusalIsRetryable() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         broker.answerConnect(with: 0x88) // Server unavailable
         await #expect(throws: MqttConnectError.self) { try await uplink(broker).connect() }
     }
 
     @Test func aRefusedSubscriptionFailsTheConnect() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         broker.answerSubscribes(with: 0x87)
         let uplink = uplink(broker)
@@ -75,7 +75,7 @@ import Testing
     }
 
     @Test func publishesAreAcknowledgedAndArriveInOrder() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         try await uplink.connect()
@@ -87,7 +87,7 @@ import Testing
     }
 
     @Test func aBrokerOverQuotaThrottles() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         try await uplink.connect()
@@ -97,7 +97,7 @@ import Testing
     }
 
     @Test func aRefusedMessageIsRefused() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         try await uplink.connect()
@@ -109,7 +109,7 @@ import Testing
     /// The client itself refuses a message over the broker's Maximum Packet Size. That is about the
     /// message, which the drain loop then drops after a few tries; a lost connection would never be.
     @Test func aMessageOverTheBrokersLimitIsRefused() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         broker.announceMaximumPacketSize(1024)
         let uplink = uplink(broker)
@@ -124,7 +124,7 @@ import Testing
     }
 
     @Test func aBrokerThatObjectsByDisconnectingRejectsThePublish() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         try await uplink.connect()
@@ -139,7 +139,7 @@ import Testing
     }
 
     @Test func aBrokerShuttingDownDoesNotBlameTheMessage() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         try await uplink.connect()
@@ -155,7 +155,7 @@ import Testing
     /// Like the Android gateway, a broker that hangs up on a message without a word is taken to object to
     /// it, so a message it always hangs up on is dropped in the end instead of blocking the buffer.
     @Test func aBrokerThatHangsUpWithoutAWordRejectsThePublish() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         let lost = Deferred<Void>()
@@ -172,7 +172,7 @@ import Testing
     }
 
     @Test func aDeliberateDisconnectDoesNotBlameThePendingPublish() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         try await uplink.connect()
@@ -189,7 +189,7 @@ import Testing
     }
 
     @Test func aDeliberateDisconnectIsNotReportedAsLost() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         let lost = Deferred<Void>()
@@ -201,7 +201,7 @@ import Testing
     }
 
     @Test func desiredConfigurationBelowTheSubscribedTopicIsDelivered() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         let received = Locked<[Data]>([])
@@ -218,7 +218,7 @@ import Testing
     }
 
     @Test func otaCommandsAreSubscribedOnDemand() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let uplink = uplink(broker)
         let received = Locked<[Data]>([])
@@ -238,7 +238,7 @@ import Testing
     /// No answer is not a refusal: the connection is likely half-open, so it is dropped for the drain loop
     /// to make a new one and subscribe again there.
     @Test func anUnansweredSubscriptionDropsTheConnection() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         let clock = ManualClock()
         let uplink = uplink(broker, clock: clock)
@@ -262,7 +262,7 @@ import Testing
     }
 
     @Test func publishingWhileDisconnectedFailsAtOnce() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         defer { broker.stop() }
         await #expect(throws: UplinkDisconnectedError.self) {
             try await uplink(broker).publish(topic: SpotflowTopics.ingest, payload: Data([1]))
@@ -283,7 +283,7 @@ import Testing
     }
 
     @Test func anUnreachableBrokerFailsToConnect() async throws {
-        let broker = try ScriptedBroker()
+        let broker = try await ScriptedBroker.start()
         let port = broker.port
         broker.stop()
         let uplink = MqttUplink(deviceID: "device-1", credentials: StaticIngestKey("k"), config: MqttConfig(host: "127.0.0.1", port: port, useTls: false))

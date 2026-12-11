@@ -10,15 +10,16 @@ final class ScriptedHTTPServer: @unchecked Sendable {
     private var responses: [@Sendable (_ request: String) -> Data] = []
     private var requests: [String] = []
 
-    init() throws {
+    /// A server listening on a free local port.
+    static func start() async throws -> ScriptedHTTPServer {
+        let server = try ScriptedHTTPServer()
+        await startListening(server.listener, on: server.queue)
+        return server
+    }
+
+    private init() throws {
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-        let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { state in
-            if case .ready = state { ready.signal() }
-        }
-        listener.start(queue: queue)
-        _ = ready.wait(timeout: .now() + 5)
     }
 
     var url: String { "http://127.0.0.1:\(listener.port?.rawValue ?? 0)/artifact" }
