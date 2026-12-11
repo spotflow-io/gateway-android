@@ -43,6 +43,17 @@ public final class SpotflowGateway: @unchecked Sendable {
     private var trackedOrder: [UUID] = []
     /// Counts attachments that ended, to order the rows of devices no longer attached.
     private var endedCount: Int64 = 0
+    /// The line each peripheral's link calls wait in (see `LinkConnection`). Held weakly: a line lives as
+    /// long as a connection or a call in it does, and a new one is just as good once it is gone.
+    private var callLines: [UUID: CallLine] = [:]
+
+    private final class CallLine {
+        weak var calls: AsyncMutex?
+
+        init(_ calls: AsyncMutex) {
+            self.calls = calls
+        }
+    }
 
     /// One RAM and one flash budget shared by every device (see `BufferPool`).
     private let buffers: BufferPool
@@ -173,7 +184,17 @@ public final class SpotflowGateway: @unchecked Sendable {
     ///
     /// - Throws: ``GatewayError/shutDown`` if this gateway has been shut down.
     public func attach(_ link: any BleLink) throws -> Attachment {
-        try startAttached(LinkConnection(link: link, clock: clock))
+        try startAttached(LinkConnection(link: link, clock: clock, calls: callLine(link.peripheralID)))
+    }
+
+    private func callLine(_ peripheralID: UUID) -> AsyncMutex {
+        lock.withLock {
+            if let calls = callLines[peripheralID]?.calls { return calls }
+            callLines = callLines.filter { $0.value.calls != nil }
+            let calls = AsyncMutex()
+            callLines[peripheralID] = CallLine(calls)
+            return calls
+        }
     }
 
     func startAttached(_ connection: any BleConnection) throws -> Attachment {

@@ -178,18 +178,11 @@ public final class PeripheralBridge: NSObject, CBPeripheralDelegate, @unchecked 
     }
 
     /// Runs [body] as one operation of the queue, in a task of its own: an operation the caller stopped
-    /// waiting for still holds the queue until it settles or the link drops.
+    /// waiting for still holds the queue until it settles or the link drops. Takes its place in the queue
+    /// before anything suspends, so operations run in the order they were issued.
     private func run(on connection: Connection, _ body: @escaping @Sendable () async throws -> Data) async throws -> Data {
         let result = Deferred<Data>()
-        let operations = self.operations
-        Task {
-            do {
-                try await operations.acquire()
-            } catch {
-                result.fail(error)
-                return
-            }
-            defer { operations.release() }
+        operations.enqueue {
             do {
                 if connection.down.isCompleted { throw BleLinkError(message: "device disconnected") }
                 result.complete(try await body())

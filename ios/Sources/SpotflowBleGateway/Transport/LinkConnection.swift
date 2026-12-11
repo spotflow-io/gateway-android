@@ -8,8 +8,10 @@ import Foundation
 /// ## Calls
 /// At most one link call is waited for at a time (`awaitDisconnect` aside). Each is timed from when it is
 /// issued, so the time it spends behind the host's own operations counts, and a call that times out ends
-/// the relay (`.failed`). Calls run in tasks of their own, so a call abandoned on timeout keeps running;
-/// the link's queue runs it before the next one, which may already have been issued.
+/// the relay (`.failed`). Calls reach the link in the order they were issued, one at a time: each waits
+/// in a line until the one before it has settled or its link has dropped, also when nobody waits for that
+/// one any more (it timed out, or its session ended). The line is the peripheral's, shared with the
+/// connections of its other attachments, so a replacement's calls do not overtake those issued before.
 ///
 /// When the link drops, the pending call is no longer waited for and the state becomes `.idle`.
 final class LinkConnection: BleConnection, @unchecked Sendable {
@@ -57,6 +59,9 @@ final class LinkConnection: BleConnection, @unchecked Sendable {
     /// One call at a time.
     private let callLock = AsyncMutex()
 
+    /// The line calls wait in before they go to the link (see `issue`).
+    private let linkCalls: AsyncMutex
+
     /// A message sent with NEEDS_ACK, waiting for the device's ACK (true) or NACK (false).
     private final class PendingAck: Sendable {
         let seq: UInt8
@@ -73,9 +78,11 @@ final class LinkConnection: BleConnection, @unchecked Sendable {
     /// Sequence number of the next message, per type: (type, seq) identifies a message.
     private var txSeq = [Int](repeating: 0, count: 256)
 
-    init(link: any BleLink, clock: any GatewayClock = SystemClock()) {
+    /// - Parameter calls: the line the peripheral's calls wait in, shared by every connection of it.
+    init(link: any BleLink, clock: any GatewayClock = SystemClock(), calls: AsyncMutex = AsyncMutex()) {
         self.link = link
         self.clock = clock
+        linkCalls = calls
         peripheralID = link.peripheralID
         // Unbounded so a burst of large core-dump chunks is never dropped while MQTT publishing catches
         // up; drained by the single relay pump and bounded by the core dump's size.
@@ -213,16 +220,8 @@ final class LinkConnection: BleConnection, @unchecked Sendable {
             }
             if let blocked { throw blocked }
 
-            // Issued right away, in a task of its own: a call that times out keeps running, and settles.
-            let result = Deferred<T>()
-            let link = self.link
-            Task {
-                do {
-                    result.complete(try await block(link))
-                } catch {
-                    result.fail(error)
-                }
-            }
+            // A call that times out keeps its place in line, and settles.
+            let result = issue(block)
             let down = self.linkDown
             let settled = try await withTimeout(milliseconds: timeout, clock: clock) {
                 try await firstCompleted(result, down)
@@ -245,6 +244,34 @@ final class LinkConnection: BleConnection, @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Hands [block] to the link once every call issued before it has settled, or the link of that call
+    /// has dropped; the result settles with the call. The place in line is taken here, before anything
+    /// suspends: tasks start in no particular order, and the link must get calls in the order they were
+    /// issued (see ``BleLink``). After `close()`, which stops watching for the drop, the line waits for the
+    /// link to settle the call, as the adapter contract has it do once the link drops.
+    private func issue<T: Sendable>(_ block: @escaping @Sendable (any BleLink) async throws -> T) -> Deferred<T> {
+        let result = Deferred<T>()
+        let link = self.link
+        let down = linkDown
+        linkCalls.enqueue {
+            guard !down.isCompleted else {
+                result.fail(IllegalStateError("device disconnected"))
+                return
+            }
+            // In a task of its own, so that the line moves on when the link drops even if the call never
+            // settles.
+            Task {
+                do {
+                    result.complete(try await block(link))
+                } catch {
+                    result.fail(error)
+                }
+            }
+            _ = try? await firstCompleted(result, down)
+        }
+        return result
     }
 
     fileprivate func onNotification(_ value: Data) {
@@ -302,17 +329,8 @@ final class LinkConnection: BleConnection, @unchecked Sendable {
     func close() async {
         let (requested, watch) = lock.withLock { (streamRequested, disconnectWatch) }
         if requested && !linkDown.isCompleted {
-            // Issued at once, also when a call of this session is still pending: the link runs it after.
-            let stopping = Deferred<Void>()
-            let link = self.link
-            Task {
-                do {
-                    try await link.disableNotifications(GattProfile.txStreamRef)
-                    stopping.complete(())
-                } catch {
-                    stopping.fail(error)
-                }
-            }
+            // Issued at once, also when a call of this session is still pending: it goes to the link after.
+            let stopping = issue { link in try await link.disableNotifications(GattProfile.txStreamRef) }
             let down = self.linkDown
             let stopped = try? await withTimeout(milliseconds: Self.stopStreamingTimeoutMilliseconds, clock: clock) {
                 try await firstCompleted(stopping, down) && !stopping.isFailed

@@ -103,6 +103,31 @@ import Testing
         try await eventually("the connection is idle") { connection.state.value == .idle && connection.linkLost }
     }
 
+    @Test func callsReachTheLinkInTheOrderTheyWereIssued() async throws {
+        let link = FakeLink()
+        link.hangReads(of: GattProfile.deviceID)
+        defer { link.releaseHungCalls() }
+        // The test's own line, to see who waits in it.
+        let line = AsyncMutex()
+        let connection = LinkConnection(link: link, clock: ManualClock(), calls: line)
+        await connection.prepare()
+        // A read nobody waits for any more keeps its place at the head of the line.
+        let read = Task { try await connection.readDeviceID() }
+        try await eventually("the read reaches the link") { link.calls == ["read Device ID"] }
+        read.cancel()
+        _ = await read.result
+        // The stream is turned on and, at once, off again, as when a session ends just as it starts.
+        let streaming = Task { try await connection.startStreaming() }
+        try await eventually("the enable is issued") { line.waiterCount == 1 }
+        streaming.cancel()
+        let closing = Task { await connection.close() }
+        try await eventually("the disable is issued") { line.waiterCount == 2 }
+        link.releaseHungCalls()
+        await closing.value
+        #expect(link.calls == ["read Device ID", "enable", "disable"])
+        #expect(!link.isNotifying)
+    }
+
     @Test func anAttStatusAskingForPairingIsExplained() async throws {
         let link = FakeLink()
         link.failReads(of: GattProfile.deviceID, with: BleLinkError(message: "ATT error 15", attStatus: 15))
@@ -177,5 +202,20 @@ import Testing
         mutex.release()
         for task in tasks { try await task.value }
         #expect(order.current == [0, 1, 2])
+    }
+
+    @Test func theMutexRunsJobsInTheOrderTheyWereEnqueued() async throws {
+        let mutex = AsyncMutex()
+        let order = Locked<[Int]>([])
+        let done = Deferred<Void>()
+        // Each takes its place when enqueued, before its task starts.
+        for index in 0..<20 {
+            mutex.enqueue {
+                order.withLock { $0.append(index) }
+                if index == 19 { done.complete(()) }
+            }
+        }
+        try await done.value()
+        #expect(order.current == Array(0..<20))
     }
 }
