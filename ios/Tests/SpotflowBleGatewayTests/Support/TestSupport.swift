@@ -80,10 +80,12 @@ struct TimedOut: Error, CustomStringConvertible {
     let description: String
 }
 
-/// Waits (in real time) until [condition] holds.
+/// Waits (in real time) until [condition] holds. The timeout only bounds a failing test: one that passes
+/// returns as soon as the condition holds. It is generous because the iOS Simulator of a CI runner runs
+/// every suite at once on a few cores, so what takes milliseconds on a Mac takes seconds there.
 func eventually(
     _ what: String = "condition",
-    timeout: TimeInterval = 3,
+    timeout: TimeInterval = 30,
     _ condition: () async throws -> Bool
 ) async throws {
     let deadline = Date().addingTimeInterval(timeout)
