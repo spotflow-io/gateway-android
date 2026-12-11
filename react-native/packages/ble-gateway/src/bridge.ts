@@ -8,6 +8,7 @@ import {
   GattProfile,
   gattStatusOf,
   messageOf,
+  pairingLostOf,
   type BleLink,
   type Bytes,
   type GattRef,
@@ -25,15 +26,20 @@ import type {
 /** The parts of the TurboModule the bridge uses; tests substitute a fake. */
 export type NativeGateway = Omit<Spec, keyof import('react-native').TurboModule>;
 
+/** Whether the gateway runs on `os`, a `Platform.OS`. */
+export function supportsPlatform(os: string): boolean {
+  return os === 'android' || os === 'ios';
+}
+
 /**
- * The native module, or a coded error saying why there is none: `E_UNSUPPORTED_PLATFORM` off Android,
- * `E_NOT_LINKED` on Android when the module is not in the build (installed without rebuilding the app, or
+ * The native module, or a coded error saying why there is none: `E_UNSUPPORTED_PLATFORM` off Android and
+ * iOS, `E_NOT_LINKED` when the module is not in the build (installed without rebuilding the app, or
  * excluded from autolinking). The app decides beforehand whether to use the gateway; this only makes a
  * mismatch loud.
  */
 export function requireNative(os: string, native: NativeGateway | null | undefined): NativeGateway {
-  if (os !== 'android') {
-    throw Object.assign(new Error('The Spotflow gateway runs on Android only'), { code: 'E_UNSUPPORTED_PLATFORM' });
+  if (!supportsPlatform(os)) {
+    throw Object.assign(new Error('The Spotflow gateway runs on Android and iOS only'), { code: 'E_UNSUPPORTED_PLATFORM' });
   }
   if (native == null) {
     throw Object.assign(
@@ -46,8 +52,8 @@ export function requireNative(os: string, native: NativeGateway | null | undefin
 
 /** A device relayed over a link; returned by {@link SpotflowGateway.attach}. */
 export class Attachment {
-  /** The peripheral's Bluetooth address. */
-  readonly address: string;
+  /** The peripheral, as in {@link BleLink.peripheralId}. */
+  readonly peripheralId: string;
 
   /** Resolves with how the attachment ended, after best-effort cleanup (at most about 2 s). */
   readonly ended: Promise<AttachmentEnd>;
@@ -58,8 +64,8 @@ export class Attachment {
   private resolveEnded!: (end: AttachmentEnd) => void;
 
   /** Apps get attachments from {@link SpotflowGateway.attach}, not by constructing them. */
-  constructor(address: string, requestDetach: () => void) {
-    this.address = address;
+  constructor(peripheralId: string, requestDetach: () => void) {
+    this.peripheralId = peripheralId;
     this.requestDetach = requestDetach;
     this.ended = new Promise((resolve) => {
       this.resolveEnded = resolve;
@@ -127,7 +133,7 @@ export class SpotflowGateway {
    * is ready: watch {@link Attachment.state}. Attaching a peripheral that is already relayed replaces
    * that attachment.
    *
-   * Rejects if the link has disconnected, its address is invalid, or this gateway was shut down or
+   * Rejects if the link has disconnected, its peripheral ID is invalid, or this gateway was shut down or
    * replaced.
    */
   attach(link: BleLink): Promise<Attachment> {
@@ -180,7 +186,7 @@ class Registration {
         if (!this.down) native.pushNotification(linkId, this.seq++, toArray(value));
       },
       onError: (error) => {
-        if (!this.down) native.notificationError(linkId, messageOf(error), gattStatusOf(error) ?? -1);
+        if (!this.down) native.notificationError(linkId, messageOf(error), gattStatusOf(error) ?? -1, pairingLostOf(error));
       },
     };
   }
@@ -198,7 +204,7 @@ class Registration {
       (error) => {
         // Some drivers include values in error messages. Only pass a status for credential reads.
         const message = request.characteristic === GattProfile.INGEST_KEY ? 'Ingest Key read failed' : messageOf(error);
-        this.native.rejectRequest(this.linkId, request.requestId, message, gattStatusOf(error) ?? -1);
+        this.native.rejectRequest(this.linkId, request.requestId, message, gattStatusOf(error) ?? -1, pairingLostOf(error));
       },
     );
   }
@@ -244,7 +250,7 @@ export class Bridge {
   async attach(gatewayId: number, link: BleLink): Promise<Attachment> {
     const registration = this.register(link);
     const attachmentId = ++this.nextAttachmentId;
-    const attachment = new Attachment(link.address, () => this.native.detach(attachmentId));
+    const attachment = new Attachment(link.peripheralId, () => this.native.detach(attachmentId));
     // Before the native call: its first state event may arrive before the call resolves.
     this.attachments.set(attachmentId, attachment);
     try {
@@ -268,7 +274,7 @@ export class Bridge {
   private register(link: BleLink): Registration {
     const known = this.links.get(link);
     if (known && !known.down) return known;
-    const linkId = this.native.openLink(link.address, link.maxWritePayloadBytes);
+    const linkId = this.native.openLink(link.peripheralId, link.maxWritePayloadBytes);
     const registration = new Registration(linkId, link, this.native);
     this.links.set(link, registration);
     this.registrations.set(linkId, registration);
@@ -291,7 +297,7 @@ export class Bridge {
     if (registration) {
       registration.serve(request);
     } else {
-      this.native.rejectRequest(request.linkId, request.requestId, 'the link has disconnected', -1);
+      this.native.rejectRequest(request.linkId, request.requestId, 'the link has disconnected', -1, false);
     }
   }
 
@@ -329,12 +335,15 @@ function toArray(value: Bytes): number[] {
   return Array.isArray(value) ? (value as number[]) : Array.from(value);
 }
 
-/** Native rejections carry the GATT status in `userInfo`; surface it as a {@link BleLinkError}. */
+/**
+ * Native rejections carry the GATT status, and on iOS whether the pairing was lost, in `userInfo`;
+ * surface them as a {@link BleLinkError}.
+ */
 function asError(error: unknown): Error {
-  const info = (error as { userInfo?: { gattStatus?: unknown } } | null)?.userInfo;
+  const info = (error as { userInfo?: { gattStatus?: unknown; pairingLost?: unknown } } | null)?.userInfo;
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 'E_BLE') {
-    return Object.assign(new BleLinkError(messageOf(error), gattStatusOf(info)), { code });
+    return Object.assign(new BleLinkError(messageOf(error), gattStatusOf(info), pairingLostOf(info)), { code });
   }
   return error instanceof Error ? error : new Error(messageOf(error));
 }

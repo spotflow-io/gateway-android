@@ -27,6 +27,16 @@ export interface BleManagerApi {
     callback: (event: { peripheral: string; service: string; characteristic: string; value: number[] }) => void,
   ): Subscription;
   onDisconnectPeripheral(callback: (event: { peripheral: string }) => void): Subscription;
+  /** iOS reports a failed CCCD write here, with the CoreBluetooth error's `domain` and `code`. */
+  onDidUpdateNotificationStateFor?(callback: (event: NotificationStateEvent) => void): Subscription;
+}
+
+interface NotificationStateEvent {
+  peripheral: string;
+  characteristic: string;
+  isNotifying: boolean;
+  domain?: string;
+  code?: number;
 }
 
 export interface BleManagerLinkOptions {
@@ -52,18 +62,42 @@ const MAX_FRAME_BYTES = 512;
 
 /**
  * Failure messages of `react-native-ble-manager` that mean the link is gone. "Disconnect called" fails the
- * operation in flight when the host itself calls `BleManager.disconnect()`.
+ * operation in flight when the host itself calls `BleManager.disconnect()` (Android); iOS fails pending
+ * operations with "Peripheral did disconnect".
  */
-const DISCONNECTED = /device disconnected|disconnect called|not connected|peripheral not found|gatt is null/i;
+const DISCONNECTED = /device disconnected|disconnect called|not connected|peripheral not found|gatt is null|peripheral did disconnect/i;
 
-/** A GATT status in a `react-native-ble-manager` error message, e.g. `... status=5`. */
+/** A GATT status in a `react-native-ble-manager` error message on Android, e.g. `... status=5`. */
 const GATT_STATUS = /status\s*=\s*(\d+)/i;
 
-function linkError(message: string, gattStatus?: number): Error {
-  return Object.assign(new Error(message), { name: 'BleLinkError', gattStatus });
+/** The error domain of ATT errors on iOS; their codes are ATT status codes. */
+const ATT_ERROR_DOMAIN = 'CBATTErrorDomain';
+
+/** CoreBluetooth's own errors on iOS. Their codes overlap with ATT status codes, but mean other things. */
+const CB_ERROR_DOMAIN = 'CBErrorDomain';
+
+/** `CBError.peerRemovedPairingInformation`: the device no longer accepts this phone's pairing. */
+const PEER_REMOVED_PAIRING_INFORMATION = 14;
+
+function linkError(message: string, gattStatus?: number, pairingLost = false): Error {
+  const error = Object.assign(new Error(message), { name: 'BleLinkError', gattStatus });
+  return pairingLost ? Object.assign(error, { pairingLost }) : error;
 }
 
+/**
+ * A library failure as a link error. Android rejects with a message; iOS with a message or a CoreBluetooth
+ * error as `{ code, domain, message }`.
+ */
 function toError(failure: unknown): Error {
+  if (typeof failure === 'object' && failure !== null && !(failure instanceof Error)) {
+    const { message, domain, code } = failure as { message?: unknown; domain?: unknown; code?: unknown };
+    const text = typeof message === 'string' ? message : `${String(domain)} error ${String(code)}`;
+    return linkError(
+      text,
+      domain === ATT_ERROR_DOMAIN && typeof code === 'number' ? code : undefined,
+      domain === CB_ERROR_DOMAIN && code === PEER_REMOVED_PAIRING_INFORMATION,
+    );
+  }
   const message = typeof failure === 'string' ? failure : failure instanceof Error ? failure.message : String(failure);
   const status = GATT_STATUS.exec(message)?.[1];
   return linkError(message, status === undefined ? undefined : Number(status));
@@ -71,6 +105,11 @@ function toError(failure: unknown): Error {
 
 function key(peripheral: string, service: string, characteristic: string): string {
   return `${peripheral.toUpperCase()}|${service.toLowerCase()}|${characteristic.toLowerCase()}`;
+}
+
+/** iOS reports notification state by peripheral and characteristic only. */
+function cccdKey(peripheral: string, characteristic: string): string {
+  return `${peripheral.toUpperCase()}|${characteristic.toLowerCase()}`;
 }
 
 /**
@@ -81,6 +120,8 @@ export class BleManagerDriver {
   private readonly manager: BleManagerApi;
   private readonly live = new Map<string, Set<BleManagerLink>>();
   private readonly subscriptions = new Map<string, { link: BleManagerLink; listener: NotificationListener }>();
+  /** CCCD writes in progress, by {@link cccdKey}, with the failure iOS reported for them, if any. */
+  private readonly cccdWrites = new Map<string, Error | undefined>();
   private events: Subscription[] = [];
 
   constructor(manager: BleManagerApi) {
@@ -91,28 +132,44 @@ export class BleManagerDriver {
   link(peripheralId: string, options: BleManagerLinkOptions = {}): BleManagerLink {
     this.listen();
     const link = new BleManagerLink(this, this.manager, peripheralId, options.mtu ?? MIN_MTU);
-    const address = link.address;
-    let links = this.live.get(address);
-    if (!links) this.live.set(address, (links = new Set()));
+    let links = this.live.get(link.peripheralId);
+    if (!links) this.live.set(link.peripheralId, (links = new Set()));
     links.add(link);
     return link;
   }
 
   /** @internal */
   subscribe(link: BleManagerLink, ref: GattRef, listener: NotificationListener): void {
-    this.subscriptions.set(key(link.address, ref.service, ref.characteristic), { link, listener });
+    this.subscriptions.set(key(link.peripheralId, ref.service, ref.characteristic), { link, listener });
   }
 
   /** @internal */
   unsubscribe(link: BleManagerLink, ref: GattRef): void {
-    const k = key(link.address, ref.service, ref.characteristic);
+    const k = key(link.peripheralId, ref.service, ref.characteristic);
     if (this.subscriptions.get(k)?.link === link) this.subscriptions.delete(k);
+  }
+
+  /**
+   * Runs `write`, a CCCD write the library may report as done although it failed: iOS reports the failure
+   * in a notification state event, which arrives before the write's callback.
+   * @internal
+   */
+  async watchCccd(link: BleManagerLink, ref: GattRef, write: () => Promise<void>): Promise<void> {
+    const k = cccdKey(link.peripheralId, ref.characteristic);
+    this.cccdWrites.set(k, undefined);
+    try {
+      await write();
+      const failure = this.cccdWrites.get(k);
+      if (failure) throw failure;
+    } finally {
+      this.cccdWrites.delete(k);
+    }
   }
 
   /** @internal */
   forget(link: BleManagerLink): void {
-    const links = this.live.get(link.address);
-    if (links?.delete(link) && links.size === 0) this.live.delete(link.address);
+    const links = this.live.get(link.peripheralId);
+    if (links?.delete(link) && links.size === 0) this.live.delete(link.peripheralId);
     for (const [k, subscription] of this.subscriptions) {
       if (subscription.link === link) this.subscriptions.delete(k);
     }
@@ -141,15 +198,23 @@ export class BleManagerDriver {
         links && [...links].forEach((link) => link.markDisconnected());
       }),
     ];
+    const cccdEvents = this.manager.onDidUpdateNotificationStateFor?.((event) => {
+      const k = cccdKey(event.peripheral, event.characteristic);
+      if (event.isNotifying || event.code === undefined || !this.cccdWrites.has(k)) return;
+      this.cccdWrites.set(k, toError({ domain: event.domain, code: event.code }));
+    });
+    if (cccdEvents) this.events.push(cccdEvents);
   }
 }
 
 /** A {@link BleLink} over one `react-native-ble-manager` connection. Create a new one after reconnecting. */
 export class BleManagerLink implements BleLink {
-  readonly address: string;
+  /** The library's ID for the peripheral, upper case. */
+  readonly peripheralId: string;
   private readonly driver: BleManagerDriver;
   private readonly manager: BleManagerApi;
-  private readonly peripheralId: string;
+  /** The peripheral's ID as the library gave it, for calls to the library. */
+  private readonly libraryId: string;
   private mtu: number;
   private down = false;
   private readonly pending = new Set<(error: Error) => void>();
@@ -160,8 +225,8 @@ export class BleManagerLink implements BleLink {
   constructor(driver: BleManagerDriver, manager: BleManagerApi, peripheralId: string, mtu: number) {
     this.driver = driver;
     this.manager = manager;
-    this.peripheralId = peripheralId;
-    this.address = peripheralId.toUpperCase();
+    this.libraryId = peripheralId;
+    this.peripheralId = peripheralId.toUpperCase();
     this.mtu = mtu;
   }
 
@@ -196,7 +261,7 @@ export class BleManagerLink implements BleLink {
   }
 
   read(ref: GattRef): Promise<Bytes> {
-    return this.run(() => this.manager.read(this.peripheralId, ref.service, ref.characteristic));
+    return this.run(() => this.manager.read(this.libraryId, ref.service, ref.characteristic));
   }
 
   writeWithoutResponse(ref: GattRef, frames: ReadonlyArray<ReadonlyArray<number>>): Promise<void> {
@@ -205,13 +270,13 @@ export class BleManagerLink implements BleLink {
       // order: the library queues each write when it runs the call that carries it.
       // maxByteSize = the frame's length, so the library never splits a frame.
       const writes = frames.map((frame) =>
-        this.manager.writeWithoutResponse(this.peripheralId, ref.service, ref.characteristic, frame as number[], frame.length, 0),
+        this.manager.writeWithoutResponse(this.libraryId, ref.service, ref.characteristic, frame as number[], frame.length, 0),
       );
       const outcomes = await Promise.allSettled(writes);
       // A fence: the library runs this only after the last write's onCharacteristicWrite, so resolving
       // after it means the frames have been handed to the stack. The RSSI itself is not used.
       try {
-        await this.manager.readRSSI(this.peripheralId);
+        await this.manager.readRSSI(this.libraryId);
       } catch (failure) {
         if (DISCONNECTED.test(toError(failure).message)) throw failure;
       }
@@ -225,7 +290,8 @@ export class BleManagerLink implements BleLink {
     // Before the CCCD write, so no early value is missed.
     this.driver.subscribe(this, ref, listener);
     try {
-      await this.run(() => this.manager.startNotification(this.peripheralId, ref.service, ref.characteristic));
+      await this.driver.watchCccd(this, ref, () =>
+        this.run(() => this.manager.startNotification(this.libraryId, ref.service, ref.characteristic)));
     } catch (error) {
       this.driver.unsubscribe(this, ref);
       throw error;
@@ -234,7 +300,7 @@ export class BleManagerLink implements BleLink {
 
   async disableNotifications(ref: GattRef): Promise<void> {
     try {
-      await this.run(() => this.manager.stopNotification(this.peripheralId, ref.service, ref.characteristic));
+      await this.run(() => this.manager.stopNotification(this.libraryId, ref.service, ref.characteristic));
     } finally {
       this.driver.unsubscribe(this, ref);
     }

@@ -1,5 +1,8 @@
 name: Release
 
+# A v* tag releases the Android and iOS libraries together: the AAR and its Maven repository on the GitHub
+# Release, and the Swift package, which apps resolve from the tag itself. The npm packages have their own
+# tags (release-npm.yml).
 on:
   push:
     tags:
@@ -23,13 +26,13 @@ jobs:
       - name: Check the release commit is on main
         run: git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
 
-      # The version lives in gradle.properties (it names the APK's version and the library's). A tag that
-      # says something else would publish artifacts under the wrong name, so stop before building.
+      # The version lives in android/gradle.properties (it names the APK's version and the libraries'). A
+      # tag that says something else would publish artifacts under the wrong name, so stop before building.
       - name: Check the tag matches the version
         run: |
-          version=$(grep '^spotflowVersion=' gradle.properties | cut -d= -f2)
+          version=$(grep '^spotflowVersion=' android/gradle.properties | cut -d= -f2)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match spotflowVersion=$version in gradle.properties. Bump the version, commit, and tag that commit."
+            echo "::error::Tag $GITHUB_REF_NAME does not match spotflowVersion=$version in android/gradle.properties. Bump the version, commit, and tag that commit."
             exit 1
           fi
 
@@ -50,6 +53,7 @@ jobs:
           cache-disabled: true
 
       - name: Unit tests and public API check
+        working-directory: android
         run: ./gradlew :spotflow-ble-gateway:testDebugUnitTest :app:testDebugUnitTest :spotflow-ble-gateway:apiCheck --stacktrace
 
       # The log names failed tests only; the reports have their exceptions.
@@ -59,47 +63,22 @@ jobs:
         with:
           name: test-reports
           path: |
-            spotflow-ble-gateway/build/reports/tests/
-            app/build/reports/tests/
+            android/spotflow-ble-gateway/build/reports/tests/
+            android/app/build/reports/tests/
           if-no-files-found: ignore
 
-      - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
-
-      - name: Set up pnpm
-        run: &setup_pnpm |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pnpm.tar.gz" https://github.com/pnpm/pnpm/releases/download/v11.27.0/pnpm-linux-x64.tar.gz
-          echo "14ed04e631e4563abf3570dda1a365316683149a482b741a2db37e495f6b9cdb  $RUNNER_TEMP/pnpm.tar.gz" | sha256sum --check
-          mkdir -p "$RUNNER_TEMP/pnpm-bin"
-          tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C "$RUNNER_TEMP/pnpm-bin"
-          echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
-
-      # The bridge's prepack copies the gateway's sources into the npm package; the GitHub Release takes
-      # the AAR and its Maven repository from this build.
       - name: Build the release AAR and its Maven repository
+        working-directory: android
         run: ./gradlew :spotflow-ble-gateway:publishReleasePublicationToDistRepository --stacktrace
 
-      - name: Test and pack both npm workspaces
-        working-directory: react-native
-        run: |
-          pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
-          pnpm typecheck
-          pnpm test
-          bash scripts/pack-release.sh ../dist
-
-      # The Maven repository is the way to consume the library: its POM carries the dependencies. The bare
-      # .aar is attached too, for those who prefer to list the dependencies themselves (see the README).
       - name: Collect Android release artifacts
         run: |
           mkdir -p dist
-          cp spotflow-ble-gateway/build/outputs/aar/spotflow-ble-gateway-release.aar \
+          cp android/spotflow-ble-gateway/build/outputs/aar/spotflow-ble-gateway-release.aar \
              "dist/spotflow-ble-gateway-${GITHUB_REF_NAME}.aar"
           # The licence asks to be displayed with every copy: it travels with the library.
-          cp LICENSE.md build/maven-repo/LICENSE.md
-          (cd build/maven-repo && zip -qr "$GITHUB_WORKSPACE/dist/spotflow-ble-gateway-${GITHUB_REF_NAME}-maven.zip" .)
+          cp LICENSE.md android/build/maven-repo/LICENSE.md
+          (cd android/build/maven-repo && zip -qr "$GITHUB_WORKSPACE/dist/spotflow-ble-gateway-${GITHUB_REF_NAME}-maven.zip" .)
           cp LICENSE.md dist/LICENSE.md
 
       - name: Upload tested release files
@@ -109,9 +88,24 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The Swift package is the tag itself, which apps can resolve as soon as it is pushed. Its tests still
+  # gate the GitHub Release, so a broken package doesn't get one.
+  ios:
+    name: Test the Swift package
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Build and test on macOS
+        run: swift test --no-parallel
+
   github-release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -174,6 +168,7 @@ jobs:
       - name: Sign the demo APK
         id: sign
         if: steps.signing.outputs.enabled == 'true'
+        working-directory: android
         env:
           SPOTFLOW_KEYSTORE_BASE64: ${{ secrets.SPOTFLOW_KEYSTORE_BASE64 }}
           SPOTFLOW_KEYSTORE_PASSWORD: ${{ secrets.SPOTFLOW_KEYSTORE_PASSWORD }}
@@ -195,7 +190,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-demo-apk
-          path: spotflow-gateway-${{ github.ref_name }}.apk
+          path: android/spotflow-gateway-${{ github.ref_name }}.apk
           if-no-files-found: error
 
   github-demo-apk:
@@ -217,51 +212,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" "dist/spotflow-gateway-${GITHUB_REF_NAME}.apk" --repo "$GITHUB_REPOSITORY"
 
-  npm-release:
-    name: Stage on npm
-    needs: github-release
-    if: github.repository == 'spotflow-io/gateway-android'
-    runs-on: ubuntu-latest
-    # The `npm-release` environment accepts only runs for `v*` tags.
-    # An npm maintainer must approve the staged packages before they go live.
-    environment: npm-release
-    permissions:
-      contents: read
-      id-token: write # npm trusted publishing
-    steps:
-      - name: Download tested release files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-dist
-          path: dist
-
-      - name: Set up Node for npm trusted publishing
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
-
-      - name: Set up pnpm
-        run: *setup_pnpm
-
-      # No checkout, dependency install, or lifecycle scripts in the staging job.
-      - name: Stage the packed bridge and BLE Manager driver
-        shell: bash
-        run: |
-          shopt -s nullglob
-          bridge=(./dist/spotflow-react-native-ble-gateway-[0-9]*.tgz)
-          driver=(./dist/spotflow-react-native-ble-gateway-ble-manager-[0-9]*.tgz)
-          if [[ ${#bridge[@]} != 1 || ${#driver[@]} != 1 ]]; then
-            echo '::error::Expected one tarball for each npm package'
-            exit 1
-          fi
-          {
-            echo '### npm release staging'
-            echo
-            echo 'Review in npmjs.com → Staged Packages and approve the bridge before the BLE Manager driver with 2FA.'
-            echo
-          } >> "$GITHUB_STEP_SUMMARY"
-          for archive in "${bridge[0]}" "${driver[0]}"; do
-            pnpm stage publish "$archive" --registry https://registry.npmjs.org --tag latest --access public --ignore-scripts --no-git-checks
-            printf -- "- Staged \`%s\`\n" "${archive##*/}" >> "$GITHUB_STEP_SUMMARY"
-          done

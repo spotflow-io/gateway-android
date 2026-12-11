@@ -2,7 +2,7 @@
 
 **Status:** Kotlin transport adapters are implemented. The React Native bridge and the `react-native-ble-manager`
 driver are implemented in [`react-native/`](../react-native/README.md); the `react-native-ble-plx` driver is
-proposed. The [README](../README.md#quick-start) and [API baseline](../spotflow-ble-gateway/api/spotflow-ble-gateway.api)
+proposed. The [README](../android/README.md#quick-start) and [API baseline](../android/spotflow-ble-gateway/api/spotflow-ble-gateway.api)
 describe the Kotlin API.
 
 ## Motivation

@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.0
+
+The repository is now `spotflow-io/mobile-gateway` (formerly `gateway-android`), with the gateway for
+Android in `android/`, for iOS in `ios/`, and for React Native in `react-native/`. The Android library's
+API is unchanged; two fixes from the iOS port are below. Both npm packages are `0.2.0`.
+
+### Added
+
+- **The iOS library** (`SpotflowBleGateway`, Swift): a port of the Android gateway's core and attach mode
+  (`SpotflowGateway`, `PeripheralBridge`), with a demo app. It is a Swift package, whose manifest is at the
+  root of the repository; the `v*` tags version it together with the Android library, from 0.5.0.
+- **React Native on iOS** (npm `0.2.0`): `@spotflow/react-native-ble-gateway` runs the Swift gateway as a
+  TurboModule. Apps that link their pods statically declare
+  `pod 'MqttCocoaAsyncSocket', :modular_headers => true` in `ios/Podfile`. `isSupported` says whether the
+  gateway runs on the platform. The `react-native-ble-manager` driver serves links on iOS.
+- React Native: a link error with `pairingLost: true` (the device no longer accepts the phone's pairing)
+  ends the attachment `PAIRING_REQUIRED`, telling the user to forget the device in Settings › Bluetooth.
+  The `react-native-ble-manager` driver sets it for iOS's `CBErrorDomain` code 14.
+
+### Changed
+
+- The npm packages are released from `react-native-v*` tags (`release-npm.yml`), no longer with the `v*`
+  releases of the native libraries.
+- **Breaking (npm):** React Native identifies a peripheral by `peripheralId`, not `address`, since on iOS
+  it is a CoreBluetooth identifier: `BleLink.address`, `Attachment.address`, `RelayAttachmentView.address`
+  and `DeviceReport.address` are now `peripheralId`, and `E_INVALID_ADDRESS` is now
+  `E_INVALID_PERIPHERAL_ID`. A driver that implements `BleLink` renames the property. On iOS, as on
+  Android, the ID must be upper case. The native libraries are unchanged.
+
+### Fixed
+
+- Android: an OTA artifact whose file was deleted while the gateway kept it (Android cleared the app's
+  cache, or a restarted gateway deleted the files of the one it replaced while that one still served a
+  device) is downloaded again. Before, every read of it failed until the gateway restarted, so the device
+  never finished its update.
+- Android: the flash buffer is tried again (after 30 s, backing off to 5 min) when it cannot be opened,
+  e.g. while storage is full. Before, one failure left the gateway buffering in RAM only until it
+  restarted. `flashAvailable` turns true again, and data an earlier run left is uploaded.
+
 ## 0.4.3
 
 The Android library is unchanged. Both npm packages are `0.1.1`. 0.4.2 was tagged, but its release

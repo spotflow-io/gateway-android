@@ -4,7 +4,7 @@ import type { NativeAttachmentState, NativeLinkRequest } from '../NativeSpotflow
 import { Bridge, requireNative, type NativeGateway } from '../bridge.ts';
 import { BleLinkError, GattProfile, type BleLink, type GattRef, type NotificationListener } from '../link.ts';
 
-const ADDRESS = 'AA:BB:CC:DD:EE:FF';
+const PERIPHERAL_ID = 'AA:BB:CC:DD:EE:FF';
 /** The ID of the gateway the tests attach to. */
 const GATEWAY = 7;
 const TX = { service: GattProfile.SERVICE, characteristic: GattProfile.TX_STREAM };
@@ -27,20 +27,20 @@ class FakeNative {
       return ++this.nextGatewayId;
     },
     shutdown: (gatewayId: number) => void this.calls.push(['shutdown', gatewayId]),
-    openLink: (address: string, bytes: number) => {
-      this.calls.push(['openLink', address, bytes]);
+    openLink: (peripheralId: string, bytes: number) => {
+      this.calls.push(['openLink', peripheralId, bytes]);
       return ++this.nextLinkId;
     },
     setMaxWritePayloadBytes: (linkId: number, bytes: number) => void this.calls.push(['mtu', linkId, bytes]),
     linkDisconnected: (linkId: number) => void this.calls.push(['disconnected', linkId]),
     resolveRequest: (linkId: number, requestId: number, value: ReadonlyArray<number>) =>
       void this.calls.push(['resolve', linkId, requestId, [...value]]),
-    rejectRequest: (linkId: number, requestId: number, message: string, status: number) =>
-      void this.calls.push(['reject', linkId, requestId, message, status]),
+    rejectRequest: (linkId: number, requestId: number, message: string, status: number, pairingLost: boolean) =>
+      void this.calls.push(['reject', linkId, requestId, message, status, pairingLost]),
     pushNotification: (linkId: number, seq: number, value: ReadonlyArray<number>) =>
       void this.calls.push(['value', linkId, seq, [...value]]),
-    notificationError: (linkId: number, message: string, status: number) =>
-      void this.calls.push(['notificationError', linkId, message, status]),
+    notificationError: (linkId: number, message: string, status: number, pairingLost: boolean) =>
+      void this.calls.push(['notificationError', linkId, message, status, pairingLost]),
     readDeviceId: (linkId: number) => {
       this.calls.push(['readDeviceId', linkId]);
       return this.readDeviceIdResult;
@@ -81,7 +81,7 @@ class FakeNative {
 
 /** A driver whose operations the test settles. */
 class FakeLink implements BleLink {
-  readonly address = ADDRESS;
+  readonly peripheralId = PERIPHERAL_ID;
   maxWritePayloadBytes = 20;
   readonly ops: string[] = [];
   listener: NotificationListener | undefined;
@@ -137,8 +137,10 @@ describe('requireNative', () => {
   it('says why the gateway cannot run, with a code the app can test', () => {
     const native = new FakeNative().module;
     assert.equal(requireNative('android', native), native);
-    assert.throws(() => requireNative('ios', native), { code: 'E_UNSUPPORTED_PLATFORM' });
+    assert.equal(requireNative('ios', native), native);
+    assert.throws(() => requireNative('web', native), { code: 'E_UNSUPPORTED_PLATFORM' });
     assert.throws(() => requireNative('android', null), { code: 'E_NOT_LINKED', message: /rebuild the app/ });
+    assert.throws(() => requireNative('ios', undefined), { code: 'E_NOT_LINKED' });
   });
 });
 
@@ -189,7 +191,7 @@ describe('Bridge', () => {
     link.result = Promise.reject(new BleLinkError('sensitive value from driver', 5));
     native.request({ linkId: 1, requestId: 2, op: 'read', ...ref });
     await settle();
-    assert.deepEqual(native.last(), ['reject', 1, 2, 'Ingest Key read failed', 5]);
+    assert.deepEqual(native.last(), ['reject', 1, 2, 'Ingest Key read failed', 5, false]);
   });
 
   it('registers a link once and serves all its attachments over it', async () => {
@@ -200,7 +202,7 @@ describe('Bridge', () => {
     await bridge.attach(GATEWAY, link);
     assert.deepEqual(
       native.calls.filter((c) => c[0] === 'openLink' || c[0] === 'attach' || c[0] === 'readDeviceId'),
-      [['openLink', ADDRESS, 20], ['readDeviceId', 1], ['attach', 1, 1], ['attach', 1, 2]],
+      [['openLink', PERIPHERAL_ID, 20], ['readDeviceId', 1], ['attach', 1, 1], ['attach', 1, 2]],
     );
   });
 
@@ -223,12 +225,17 @@ describe('Bridge', () => {
     link.result = Promise.reject(Object.assign(new Error('Error reading x status=5'), { gattStatus: 5 }));
     native.request({ linkId: 1, requestId: 3, op: 'read', service: GattProfile.SERVICE, characteristic: GattProfile.DEVICE_ID });
     await settle();
-    assert.deepEqual(native.last(), ['reject', 1, 3, 'Error reading x status=5', 5]);
+    assert.deepEqual(native.last(), ['reject', 1, 3, 'Error reading x status=5', 5, false]);
 
     link.result = Promise.reject('plain string failure');
     native.request({ linkId: 1, requestId: 4, op: 'disableNotifications', ...TX });
     await settle();
-    assert.deepEqual(native.last(), ['reject', 1, 4, 'plain string failure', -1]);
+    assert.deepEqual(native.last(), ['reject', 1, 4, 'plain string failure', -1, false]);
+
+    link.result = Promise.reject(new BleLinkError('Peer removed pairing information', undefined, true));
+    native.request({ linkId: 1, requestId: 5, op: 'read', service: GattProfile.SERVICE, characteristic: GattProfile.DEVICE_ID });
+    await settle();
+    assert.deepEqual(native.last(), ['reject', 1, 5, 'Peer removed pairing information', -1, true]);
   });
 
   it('numbers notification values per link, across attachments', async () => {
@@ -247,7 +254,7 @@ describe('Bridge', () => {
     link.listener?.onError(new BleLinkError('subscription failed', 133));
     assert.deepEqual(
       native.calls.filter((c) => c[0] === 'value' || c[0] === 'notificationError'),
-      [['value', 1, 0, [1]], ['value', 1, 1, [2]], ['value', 1, 2, [3]], ['notificationError', 1, 'subscription failed', 133]],
+      [['value', 1, 0, [1]], ['value', 1, 1, [2]], ['value', 1, 2, [3]], ['notificationError', 1, 'subscription failed', 133, false]],
     );
   });
 
@@ -258,11 +265,11 @@ describe('Bridge', () => {
     link.drop();
     assert.deepEqual(native.last(), ['disconnected', 1]);
     native.request({ linkId: 1, requestId: 9, op: 'read', ...TX });
-    assert.deepEqual(native.last(), ['reject', 1, 9, 'the link has disconnected', -1]);
+    assert.deepEqual(native.last(), ['reject', 1, 9, 'the link has disconnected', -1, false]);
 
     const reconnected = new FakeLink();
     await bridge.attach(GATEWAY, reconnected);
-    assert.deepEqual(native.calls.find((c) => c[0] === 'openLink' && c !== native.calls[0]), ['openLink', ADDRESS, 20]);
+    assert.deepEqual(native.calls.find((c) => c[0] === 'openLink' && c !== native.calls[0]), ['openLink', PERIPHERAL_ID, 20]);
   });
 
   it('reports a link that is already down at once', async () => {
@@ -270,7 +277,7 @@ describe('Bridge', () => {
     const link = new FakeLink();
     link.down = true;
     await bridge.attach(GATEWAY, link);
-    assert.deepEqual(native.calls.slice(0, 2), [['openLink', ADDRESS, 20], ['disconnected', 1]]);
+    assert.deepEqual(native.calls.slice(0, 2), [['openLink', PERIPHERAL_ID, 20], ['disconnected', 1]]);
   });
 
   it('forwards MTU changes until the link drops', async () => {
@@ -328,7 +335,7 @@ describe('Bridge', () => {
     await assert.rejects(gateway.diagnosticsSnapshot(), /shut down/);
 
     const device = {
-      address: ADDRESS,
+      peripheralId: PERIPHERAL_ID,
       deviceId: 'device-1',
       attachmentState: { type: 'ended', result: { reason: 'DISCONNECTED', error: null } },
       cloudError: null,
@@ -355,6 +362,20 @@ describe('Bridge', () => {
       assert.ok(error instanceof BleLinkError);
       assert.equal(error.gattStatus, 5);
       assert.equal((error as BleLinkError & { code?: string }).code, 'E_BLE');
+      assert.equal(error.pairingLost, false);
+      return true;
+    });
+  });
+
+  it('surfaces a lost pairing of a failed device ID read', async () => {
+    const { native, bridge } = setUp();
+    native.readDeviceIdResult = Promise.reject(
+      Object.assign(new Error('the device removed its pairing information'), { code: 'E_BLE', userInfo: { pairingLost: true } }),
+    );
+    await assert.rejects(bridge.readDeviceId(new FakeLink()), (error: unknown) => {
+      assert.ok(error instanceof BleLinkError);
+      assert.equal(error.pairingLost, true);
+      assert.equal(error.gattStatus, undefined);
       return true;
     });
   });

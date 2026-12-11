@@ -1,11 +1,11 @@
 {
   "name": "@spotflow/react-native-ble-gateway-ble-manager",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "react-native-ble-manager driver for @spotflow/react-native-ble-gateway.",
   "license": "BUSL-1.1",
   "repository": {
     "type": "git",
-    "url": "https://github.com/spotflow-io/gateway-android.git",
+    "url": "https://github.com/spotflow-io/mobile-gateway.git",
     "directory": "react-native/packages/ble-gateway-ble-manager"
   },
   "main": "lib/index.js",

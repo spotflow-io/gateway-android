@@ -3,7 +3,7 @@
 A [`react-native-ble-manager`](https://github.com/innoveit/react-native-ble-manager) driver for
 [`@spotflow/react-native-ble-gateway`](../ble-gateway): relays Spotflow devices over the connections
 the app already holds through `BleManager`, without a second connection and without patching the
-library. Android only.
+library. Android and iOS.
 
 ## Install
 
@@ -15,19 +15,19 @@ Requires `react-native-ble-manager` 12.6.1 or newer. Earlier versions log every 
 level, and the gateway writes OTA commands that carry download secrets. Do not start `BleManager` with
 `logLevel: 'verbose'` (or the deprecated `debug: true`) in production, for the same reason.
 
-Then set up Android as the [gateway package](../ble-gateway/README.md#android-setup) describes.
+Then set up Android and iOS as the [gateway package](../ble-gateway/README.md#android-setup) describes.
 
 ## Usage
 
-The gateway runs on Android only, so the app checks the platform itself before using it:
+The gateway runs on Android and iOS, so the app checks the platform itself before using it:
 
 ```ts
 import { Platform } from 'react-native';
 import BleManager from 'react-native-ble-manager';
-import { createGateway } from '@spotflow/react-native-ble-gateway';
+import { createGateway, isSupported } from '@spotflow/react-native-ble-gateway';
 import { bleManagerLink, hasSpotflowService } from '@spotflow/react-native-ble-gateway-ble-manager';
 
-const spotflow = Platform.OS === 'android';
+const spotflow = isSupported;
 
 // When the app starts: creating the gateway early lets it upload data buffered by an earlier run.
 if (spotflow) createGateway().catch((error) => console.error('Spotflow gateway unavailable', error));
@@ -36,7 +36,10 @@ if (spotflow) createGateway().catch((error) => console.error('Spotflow gateway u
 async function connect(peripheralId: string) {
   await BleManager.connect(peripheralId);
   const peripheral = await BleManager.retrieveServices(peripheralId);
-  const mtu = await BleManager.requestMTU(peripheralId, 247);
+  // iOS negotiates the MTU itself, and `requestMTU` rejects there: ask for the write length instead.
+  const mtu = Platform.OS === 'ios'
+    ? (await BleManager.getMaximumWriteValueLengthForWithoutResponse(peripheralId)) + 3
+    : await BleManager.requestMTU(peripheralId, 247);
 
   if (spotflow && hasSpotflowService(peripheral)) {
     const gateway = await createGateway(); // same options: the gateway created at start
@@ -48,10 +51,9 @@ async function connect(peripheralId: string) {
 ```
 
 - `createGateway()` returns the running gateway whenever it is called with the same options, so the app
-  can call it where it needs the gateway rather than pass one around. On Android it rejects with
-  `E_NOT_LINKED` if the native module is not in the build: rebuild the app after installing the package.
-  An app that builds for Android both with and without the module (as SimpleLink Connect does) adds its
-  own build flag to `spotflow`.
+  can call it where it needs the gateway rather than pass one around. It rejects with `E_NOT_LINKED` if
+  the native module is not in the build: rebuild the app after installing the package. An app that
+  builds both with and without the module adds its own build flag to `spotflow`.
 - Create the link once the peripheral is connected, its services are retrieved, and the MTU exchange has
   finished. Report a later exchange with `link.setMtu(mtu)`.
 - A link serves one connection. The driver notices the disconnect from `BleManager`'s events and the
@@ -77,10 +79,14 @@ await BleManager.scan({ serviceUUIDs: [GattProfile.SERVICE], seconds: 5 });
 // later: discovery.remove();
 ```
 
-- On Android the ID is the peripheral's Bluetooth address, e.g. `C4:BE:84:12:34:56`. The link reports
-  it, upper-cased, as its `address`, and the gateway uses that to tell peripherals apart: attaching the
-  same address again replaces the earlier attachment, and diagnostics list devices by it. Pass the ID as
-  the library gave it: the gateway rejects a link whose address is not a Bluetooth address.
+- The link reports the ID, upper-cased, as its `peripheralId`, and the gateway uses that to tell
+  peripherals apart: attaching the same peripheral again replaces the earlier attachment, and
+  diagnostics list devices by it. Pass the ID as the library gave it.
+- On Android the ID is the peripheral's Bluetooth address, e.g. `C4:BE:84:12:34:56`. The gateway
+  rejects a link whose `peripheralId` is not a Bluetooth address.
+- On iOS the ID is the peripheral's CoreBluetooth identifier, a UUID such as
+  `5C1E2A07-0F2B-4C8E-9A1D-3F6B2E8C4D10`. iOS assigns it, and it differs between phones; iOS doesn't
+  expose Bluetooth addresses. The gateway rejects a link whose `peripheralId` is not a UUID.
 - It is not the Spotflow device ID, which the device reports over GATT: read that with
   `readDeviceId(link)` to choose which devices to relay, before attaching.
 - Filtering the scan by `GattProfile.SERVICE` finds only peripherals that advertise the Spotflow
@@ -103,8 +109,15 @@ await BleManager.scan({ serviceUUIDs: [GattProfile.SERVICE], seconds: 5 });
 - `bleManagerLink()` uses one driver for the app's `BleManager`. An app that builds its own with
   `new BleManagerDriver(BleManager)` calls `driver.dispose()` when it is done with it: its links end as
   if disconnected, and the BLE connections stay up.
-- GATT statuses are parsed from the library's error messages (`status=5`), so the gateway can tell the
-  user to pair a device that requires encryption.
+- GATT statuses are parsed from the library's error messages on Android (`status=5`) and taken from
+  CoreBluetooth's ATT errors on iOS (`{ domain: 'CBATTErrorDomain', code }`), so the gateway can tell
+  the user to pair a device that requires encryption. iOS's `{ domain: 'CBErrorDomain', code: 14 }`
+  (the device removed its pairing information) sets `pairingLost`, so the gateway can tell the user to
+  forget the device in Settings › Bluetooth.
+- On iOS, the library can report a failed CCCD write as done; the driver also watches
+  `onDidUpdateNotificationStateFor`, which carries the failure, and rejects the enable call. iOS fails the
+  operations pending on a disconnect with "Peripheral did disconnect", which the driver treats as the
+  disconnect.
 
 ## SimpleLink Connect
 
@@ -132,3 +145,17 @@ To relay devices from SimpleLink Connect (Expo 54, React Native 0.81, new archit
    `link.setMtu()` after `handleRequestMTU` exchanges a new one. A `RelaySession` per connection starts
    and stops the attachment.
 5. Stop the session when the user disconnects. After every reconnect, create a new link and session.
+
+On iOS:
+
+1. Add `pod 'MqttCocoaAsyncSocket', :modular_headers => true` to the target in `ios/Podfile`, then run
+   `pod install`. The app's Bluetooth usage description already covers the gateway.
+2. Offer the relay where `isSupported` says the gateway runs, instead of on Android only.
+3. Skip the bond check: iOS has no bond list (`getBondedPeripherals` rejects), and reading the encrypted
+   Ingest Key makes iOS show its own pairing prompt. An attachment that ends `PAIRING_REQUIRED` was
+   declined or lost its pairing. iOS asks again only on a new connection, so attaching again over the
+   same one fails the same way: tell the user to reconnect and pair, and to forget the device in
+   Settings › Bluetooth first if iOS doesn't ask. A device that was reset fails `BleManager.connect()`
+   itself with `{ domain: 'CBErrorDomain', code: 14 }`: the user forgets it, then connects again.
+4. iOS negotiates the MTU itself and `requestMTU` rejects: pass
+   `getMaximumWriteValueLengthForWithoutResponse(id) + 3` as the MTU instead.

@@ -35,12 +35,18 @@ export interface NotificationListener {
  * its library at once, and must settle every operation: when the library drops queued operations on a
  * disconnect, the driver rejects them itself, after signalling the disconnect.
  *
- * Reject with an `Error`; give it a numeric `gattStatus` when the stack reported a GATT status. Never log
- * values: they may carry ingest keys or OTA download secrets.
+ * Reject with an `Error`; give it a numeric `gattStatus` when the stack reported a GATT status, and
+ * `pairingLost: true` when the device no longer accepts this phone's pairing (on iOS, CoreBluetooth's
+ * `CBErrorDomain` code 14, `peerRemovedPairingInformation`). Never log values: they may carry ingest
+ * keys or OTA download secrets.
  */
 export interface BleLink {
-  /** The peripheral's Bluetooth address, upper case, as Android's `BluetoothDevice.getAddress()`. */
-  readonly address: string;
+  /**
+   * The peripheral's ID, upper case, by which the gateway tells peripherals apart: on Android its Bluetooth
+   * address, as `BluetoothDevice.getAddress()`; on iOS its CoreBluetooth identifier, a UUID, as
+   * `CBPeripheral.identifier.uuidString`. Not the Spotflow device ID, which `readDeviceId()` reads.
+   */
+  readonly peripheralId: string;
 
   /** The largest value one write carries: the ATT MTU minus 3, or 20 while it is unknown. */
   readonly maxWritePayloadBytes: number;
@@ -74,14 +80,19 @@ export interface BleLink {
   disableNotifications(ref: GattRef): Promise<void>;
 }
 
-/** A BLE operation failed. `gattStatus` is the GATT status, where the stack reported one. */
+/**
+ * A BLE operation failed. `gattStatus` is the GATT status, where the stack reported one. `pairingLost`:
+ * the device no longer accepts this phone's pairing (it was reset or cleared its pairings).
+ */
 export class BleLinkError extends Error {
   readonly gattStatus: number | undefined;
+  readonly pairingLost: boolean;
 
-  constructor(message: string, gattStatus?: number) {
+  constructor(message: string, gattStatus?: number, pairingLost = false) {
     super(message);
     this.name = 'BleLinkError';
     this.gattStatus = gattStatus;
+    this.pairingLost = pairingLost;
   }
 }
 
@@ -94,4 +105,8 @@ export function messageOf(error: unknown): string {
 export function gattStatusOf(error: unknown): number | undefined {
   const status = (error as { gattStatus?: unknown } | null | undefined)?.gattStatus;
   return typeof status === 'number' && Number.isInteger(status) && status >= 0 ? status : undefined;
+}
+
+export function pairingLostOf(error: unknown): boolean {
+  return (error as { pairingLost?: unknown } | null | undefined)?.pairingLost === true;
 }

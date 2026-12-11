@@ -27,5 +27,6 @@ pack_and_check() {
 
 pack_and_check packages/ble-gateway android/build.gradle src/NativeSpotflowGateway.ts \
     android/gateway/java/io/spotflow/ble/SpotflowGateway.kt android/gateway/consumer-rules.pro \
-    android/gateway/dependencies.gradle
+    android/gateway/dependencies.gradle SpotflowReactNativeBleGateway.podspec ios/RNSpotflowGateway.mm \
+    ios/SpotflowGatewayBridge.swift ios/gateway/SpotflowGateway.swift
 pack_and_check packages/ble-gateway-ble-manager

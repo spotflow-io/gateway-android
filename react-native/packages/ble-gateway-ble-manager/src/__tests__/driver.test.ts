@@ -29,9 +29,9 @@ describe('hasSpotflowService', () => {
 });
 
 describe('BleManagerLink', () => {
-  it('uses the upper-case address and derives the frame size from the MTU', () => {
+  it('uses the upper-case peripheral ID and derives the frame size from the MTU', () => {
     const { link, driver } = setUp({ mtu: 247 });
-    assert.equal(link.address, 'AA:BB:CC:DD:EE:FF');
+    assert.equal(link.peripheralId, 'AA:BB:CC:DD:EE:FF');
     assert.equal(link.maxWritePayloadBytes, 244);
     assert.equal(driver.link(ID).maxWritePayloadBytes, 20, 'unknown MTU');
     assert.equal(driver.link(ID, { mtu: 1000 }).maxWritePayloadBytes, 512, 'protocol maximum');
@@ -84,6 +84,70 @@ describe('BleManagerLink', () => {
       return true;
     });
     assert.equal(link.isDisconnected, false);
+  });
+
+  it('passes the ATT status of a read that fails on iOS', async () => {
+    const { manager, link } = setUp();
+    manager.readFailure = { code: 15, domain: 'CBATTErrorDomain', message: 'Encryption is insufficient.' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; message: string }) => {
+      assert.equal(error.gattStatus, 15);
+      assert.equal(error.message, 'Encryption is insufficient.');
+      return true;
+    });
+
+    // A CoreBluetooth error that is not an ATT error has no status, whatever its code.
+    manager.readFailure = { code: 15, domain: 'CBErrorDomain', message: 'Encryption timed out.' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; pairingLost?: boolean }) => {
+      assert.equal(error.gattStatus, undefined);
+      assert.equal(error.pairingLost, undefined);
+      return true;
+    });
+    assert.equal(link.isDisconnected, false);
+  });
+
+  it('reports a pairing the device removed on iOS as lost', async () => {
+    const { manager, link } = setUp();
+    manager.readFailure = { code: 14, domain: 'CBErrorDomain', message: 'Peer removed pairing information' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; pairingLost?: boolean; message: string }) => {
+      assert.equal(error.pairingLost, true);
+      assert.equal(error.gattStatus, undefined);
+      assert.equal(error.message, 'Peer removed pairing information');
+      return true;
+    });
+    assert.equal(link.isDisconnected, false);
+
+    // Only CoreBluetooth's code 14: the ATT status 14 is something else.
+    manager.readFailure = { code: 14, domain: 'CBATTErrorDomain', message: 'Unlikely error.' };
+    await assert.rejects(link.read(DEVICE_ID), (error: { gattStatus?: number; pairingLost?: boolean }) => {
+      assert.equal(error.gattStatus, 14);
+      assert.equal(error.pairingLost, undefined);
+      return true;
+    });
+  });
+
+  it('treats an iOS "Peripheral did disconnect" failure as a disconnect, signalled first', async () => {
+    const { manager, link } = setUp();
+    const events: string[] = [];
+    link.onDisconnect(() => events.push('disconnected'));
+    manager.readFailure = 'Peripheral did disconnect: AA:BB:CC:DD:EE:FF';
+    await link.read(DEVICE_ID).catch(() => events.push('failed'));
+    assert.deepEqual(events, ['disconnected', 'failed']);
+  });
+
+  it('rejects a CCCD write iOS reports as failed only in a notification state event', async () => {
+    const { manager, link } = setUp();
+    manager.cccdFailureEvent = { domain: 'CBATTErrorDomain', code: 5 };
+    const values: unknown[] = [];
+    await assert.rejects(
+      link.enableNotifications(TX, { onValue: (v) => values.push(v), onError: () => {} }),
+      (error: { gattStatus?: number }) => error.gattStatus === 5,
+    );
+    manager.notify({ peripheral: 'AA:BB:CC:DD:EE:FF', service: SERVICE, characteristic: TX.characteristic, value: [1] });
+    assert.equal(values.length, 0);
+
+    // The failure belongs to that write only.
+    manager.cccdFailureEvent = undefined;
+    await link.enableNotifications(TX, { onValue: (v) => values.push(v), onError: () => {} });
   });
 
   it('delivers notifications from the enable call until the disable completes', async () => {

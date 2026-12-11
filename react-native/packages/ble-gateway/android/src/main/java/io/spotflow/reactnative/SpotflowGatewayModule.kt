@@ -56,8 +56,8 @@ internal class SpotflowGatewayModule(context: ReactApplicationContext) : NativeS
         GatewayHolder.shutdown(gatewayId.toInt())
     }
 
-    override fun openLink(address: String, maxWritePayloadBytes: Double): Double =
-        hub.open(address, maxWritePayloadBytes.toInt()).id.toDouble()
+    override fun openLink(peripheralId: String, maxWritePayloadBytes: Double): Double =
+        hub.open(peripheralId, maxWritePayloadBytes.toInt()).id.toDouble()
 
     override fun setMaxWritePayloadBytes(linkId: Double, bytes: Double) {
         hub.setMaxWritePayloadBytes(linkId.toInt(), bytes.toInt())
@@ -71,7 +71,8 @@ internal class SpotflowGatewayModule(context: ReactApplicationContext) : NativeS
         hub.resolve(linkId.toInt(), requestId.toInt(), value.toBytes())
     }
 
-    override fun rejectRequest(linkId: Double, requestId: Double, message: String, gattStatus: Double) {
+    // pairingLost is iOS's: Android detects a lost bond from the bond state, not from a failed operation.
+    override fun rejectRequest(linkId: Double, requestId: Double, message: String, gattStatus: Double, pairingLost: Boolean) {
         hub.reject(linkId.toInt(), requestId.toInt(), message, gattStatus.toStatus())
     }
 
@@ -79,7 +80,7 @@ internal class SpotflowGatewayModule(context: ReactApplicationContext) : NativeS
         hub.notification(linkId.toInt(), seq.toInt(), value.toBytes())
     }
 
-    override fun notificationError(linkId: Double, message: String, gattStatus: Double) {
+    override fun notificationError(linkId: Double, message: String, gattStatus: Double, pairingLost: Boolean) {
         hub.notificationError(linkId.toInt(), message, gattStatus.toStatus())
     }
 
@@ -105,7 +106,7 @@ internal class SpotflowGatewayModule(context: ReactApplicationContext) : NativeS
         val attachment = try {
             gateway.attach(link)
         } catch (e: IllegalArgumentException) {
-            return promise.reject(E_INVALID_ADDRESS, e.message, e)
+            return promise.reject(E_INVALID_PERIPHERAL_ID, e.message, e)
         } catch (e: IllegalStateException) {
             return promise.reject(E_NOT_CONFIGURED, e.message, e)
         }
@@ -151,7 +152,7 @@ internal class SpotflowGatewayModule(context: ReactApplicationContext) : NativeS
         private const val E_INVALID_OPTIONS = "E_INVALID_OPTIONS"
         private const val E_GATEWAY = "E_GATEWAY"
         private const val E_NOT_CONFIGURED = "E_NOT_CONFIGURED"
-        private const val E_INVALID_ADDRESS = "E_INVALID_ADDRESS"
+        private const val E_INVALID_PERIPHERAL_ID = "E_INVALID_PERIPHERAL_ID"
         private const val E_LINK_DOWN = "E_LINK_DOWN"
         private const val E_BLE = "E_BLE"
 

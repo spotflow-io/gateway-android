@@ -19,13 +19,14 @@ export type GatewayOptions = GatewaySettings & (
 /**
  * The `code` of an error the gateway's functions reject with:
  *
- * - `E_UNSUPPORTED_PLATFORM`: `createGateway()` or `readDeviceId()` off Android.
- * - `E_NOT_LINKED`: the same, on Android without the native module in the build.
+ * - `E_UNSUPPORTED_PLATFORM`: `createGateway()` or `readDeviceId()` off Android and iOS.
+ * - `E_NOT_LINKED`: the same, without the native module in the build.
  * - `E_INVALID_OPTIONS`: `createGateway()` with an option missing or out of range.
  * - `E_GATEWAY`: `createGateway()` could not start the gateway.
  * - `E_NOT_CONFIGURED`: `attach()` or `diagnosticsSnapshot()` on a handle whose gateway has been shut down
  *   or replaced.
- * - `E_INVALID_ADDRESS`: `attach()` with a link whose `address` is not a Bluetooth address.
+ * - `E_INVALID_PERIPHERAL_ID`: `attach()` with a link whose `peripheralId` is not an upper-case Bluetooth
+ *   address (Android) or an upper-case CoreBluetooth identifier (iOS).
  * - `E_LINK_DOWN`: `attach()` or `readDeviceId()` with a link that has disconnected.
  * - `E_BLE`: `readDeviceId()` failed on the link; the error is a `BleLinkError`, with `gattStatus` where
  *   the stack reported one.
@@ -36,14 +37,16 @@ export type GatewayErrorCode =
   | 'E_INVALID_OPTIONS'
   | 'E_GATEWAY'
   | 'E_NOT_CONFIGURED'
-  | 'E_INVALID_ADDRESS'
+  | 'E_INVALID_PERIPHERAL_ID'
   | 'E_LINK_DOWN'
   | 'E_BLE';
 
 /**
  * Why a device is not (fully) relayed: how an attachment failed, or what keeps its cloud connection from
  * working. `CLOUD_UNREACHABLE` only appears as a `cloudError`; `PAIRING_REQUIRED` means the device needs an
- * encrypted link: pair (bond) the phone with it, then attach again.
+ * encrypted link: pair (bond) the phone with it, then attach again. On iOS, which pairs when the device
+ * asks for encryption, reconnect and accept the pairing request: iOS asks again only on a new connection.
+ * If the device was reset, iOS doesn't ask: forget the device in Settings › Bluetooth first.
  */
 export interface DeviceError {
   kind:
@@ -55,7 +58,10 @@ export interface DeviceError {
     | 'DEVICE_INGEST_KEY';
   /** For logs and display; not meant to be parsed. */
   message: string;
-  /** The GATT status the Bluetooth stack reported for the failed operation, if any. */
+  /**
+   * The GATT status the Bluetooth stack reported for the failed operation, if any. On iOS, the ATT error
+   * code (`CBATTError`).
+   */
   gattStatus: number | null;
 }
 
@@ -89,9 +95,10 @@ export interface FirmwareTransfer {
 
 /** Diagnostic data for one peripheral. MQTT may stay connected after the attachment ends. */
 export interface DeviceReport {
-  address: string;
+  /** The peripheral, as in {@link BleLink.peripheralId}. */
+  peripheralId: string;
   deviceId: string | null;
-  /** State of the latest attachment for this address. */
+  /** State of the latest attachment for this peripheral. */
   attachmentState: AttachmentState;
   cloudConnected: boolean;
   forwarded: number;

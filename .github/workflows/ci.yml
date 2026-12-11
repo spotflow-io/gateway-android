@@ -14,6 +14,9 @@ jobs:
   build:
     name: Test & build
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
     steps:
       # Third-party actions are pinned to a commit: a tag can be moved to different code, a commit can't.
       # Dependabot keeps the pins (and the version comments) current.
@@ -36,7 +39,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      # apiCheck fails if the library's public API differs from spotflow-ble-gateway/api/*.api, so a
+      # apiCheck fails if the library's public API differs from android/spotflow-ble-gateway/api/*.api, so a
       # change to it is always deliberate: run `./gradlew :spotflow-ble-gateway:apiDump` and commit.
       - name: Unit tests and public API check
         run: ./gradlew :spotflow-ble-gateway:testDebugUnitTest :app:testDebugUnitTest :spotflow-ble-gateway:apiCheck --stacktrace
@@ -71,15 +74,98 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unit-test-report
-          path: spotflow-ble-gateway/build/reports/tests/testDebugUnitTest/
+          path: android/spotflow-ble-gateway/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
       - name: Upload debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spotflow-gateway-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  # The Swift package (Package.swift at the root, sources in ios/).
+  ios:
+    name: iOS library
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Show the toolchain
+        run: xcodebuild -version && swift --version
+
+      - name: Build and test on macOS
+        run: swift test --no-parallel
+
+      # The full log is thousands of lines: show its end, and every issue the tests recorded when they fail.
+      - name: Test on the iOS Simulator
+        run: |
+          log="$RUNNER_TEMP/ios-simulator-tests.log"
+          status=0
+          xcodebuild test \
+            -scheme SpotflowBleGateway \
+            -destination "platform=iOS Simulator,name=$(xcrun simctl list devices available iPhone -j | ruby -rjson -e 'puts JSON.parse(STDIN.read)["devices"].values.flatten.map { |d| d["name"] }.grep(/^iPhone/).first')" \
+            -skipPackagePluginValidation \
+            -resultBundlePath "$RUNNER_TEMP/ios-simulator-tests.xcresult" \
+            > "$log" 2>&1 || status=$?
+          tail -n 60 "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::group::Issues the tests recorded"
+            grep -E "recorded an issue|failed after|✘" "$log" | head -n 300 || true
+            echo "::endgroup::"
+          fi
+          exit "$status"
+
+      # Every test's start, end and duration, between the system log lines, and the result bundle.
+      - name: Upload the iOS Simulator test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-tests
+          path: |
+            ${{ runner.temp }}/ios-simulator-tests.log
+            ${{ runner.temp }}/ios-simulator-tests.xcresult
+          retention-days: 7
+
+      # Earlier v* tags released the Android library only: compare with the last one that has the package.
+      - name: Check the public API against the last release
+        run: |
+          last=""
+          for tag in $(git tag --list 'v*' --sort=-v:refname); do
+            if git cat-file -e "$tag:Package.swift" 2>/dev/null; then last=$tag; break; fi
+          done
+          if [ -z "$last" ]; then echo "No release of the Swift package yet: nothing to compare with."; exit 0; fi
+          swift package diagnose-api-breaking-changes "$last"
+
+  ios-demo:
+    name: iOS demo app
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build the demo app
+        working-directory: ios/Examples/GatewayDemo
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild build \
+            -project GatewayDemo.xcodeproj \
+            -scheme GatewayDemo \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -n 40
 
   # Test and pack both npm packages. The Kotlin bridge itself builds only inside a React Native app.
   react-native:
@@ -152,3 +238,52 @@ jobs:
           path: ${{ runner.temp }}/npm/*.tgz
           if-no-files-found: error
           retention-days: 30
+
+  # The iOS module compiles only inside an app: build a new one with both packages from their tarballs.
+  react-native-ios:
+    name: React Native iOS app
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: react-native
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Set up pnpm
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pnpm.tar.gz" https://github.com/pnpm/pnpm/releases/download/v11.27.0/pnpm-darwin-arm64.tar.gz
+          echo "9e8724db1d733d651cfe9a55d6de3d59fc8c5e472b9b4e9c2844acafd38c015e  $RUNNER_TEMP/pnpm.tar.gz" | shasum -a 256 --check
+          mkdir -p "$RUNNER_TEMP/pnpm-bin"
+          tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C "$RUNNER_TEMP/pnpm-bin"
+          echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+
+      # Packing bundles the Android gateway too.
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK packages are installed
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-35' 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Show the toolchain
+        run: xcodebuild -version && node --version && ruby --version
+
+      - name: Build an app with both packages for the iOS Simulator
+        run: bash scripts/build-ios-app.sh "$RUNNER_TEMP/ios-app"

@@ -4,4 +4,5 @@ packages/*/LICENSE.md
 packages/ble-gateway/android/gateway/
 packages/ble-gateway/android/build/
 packages/ble-gateway/android/.cxx/
+packages/ble-gateway/ios/gateway/
 *.tgz

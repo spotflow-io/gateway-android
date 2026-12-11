@@ -68,7 +68,7 @@ internal fun GatewayReport.toMap(): WritableMap = Arguments.createMap().apply {
 }
 
 private fun DeviceReport.toMap(): WritableMap = Arguments.createMap().apply {
-    putString("address", address)
+    putString("peripheralId", address)
     putString("deviceId", deviceId)
     putMap("attachmentState", attachmentState.toMap())
     putBoolean("cloudConnected", cloudConnected)

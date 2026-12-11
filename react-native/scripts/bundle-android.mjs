@@ -1,4 +1,4 @@
-// Copies the Spotflow gateway's Kotlin sources and consumer ProGuard rules from this repository into the
+// Copies the Spotflow gateway's Kotlin sources and consumer ProGuard rules from android/ into the
 // React Native package (packages/ble-gateway/android/gateway), which compiles them as part of the app.
 // Apps then resolve the gateway's dependencies from Maven Central and Google like any other module's,
 // with no repository of its own. The dependencies come from the Gradle module metadata of the gateway's
@@ -10,13 +10,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const reactNativeDir = join(dirname(fileURLToPath(import.meta.url)), '..');
-const repoDir = join(reactNativeDir, '..');
-const libraryDir = join(repoDir, 'spotflow-ble-gateway');
+const androidDir = join(reactNativeDir, '..', 'android');
+const libraryDir = join(androidDir, 'spotflow-ble-gateway');
 const target = join(reactNativeDir, 'packages', 'ble-gateway', 'android', 'gateway');
 
-const gradlew = join(repoDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
+const gradlew = join(androidDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
 execFileSync(gradlew, ['--console=plain', '-q', ':spotflow-ble-gateway:generateMetadataFileForReleasePublication'], {
-  cwd: repoDir,
+  cwd: androidDir,
   stdio: 'inherit',
 });
 
