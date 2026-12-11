@@ -77,9 +77,11 @@ internal class ArtifactServer(
                 val data = try {
                     artifact.read(request.offset, request.count)
                 } catch (e: IOException) {
-                    // Evicted from the cache meanwhile: the device reopens, which downloads it again.
+                    // Evicted from the cache meanwhile, or deleted or damaged behind its back. The device
+                    // reopens, which downloads it again once the cache has forgotten it.
                     Slog.w(TAG, "artifact for $deviceId no longer readable: ${e.message}")
                     synchronized(lock) { transfers.remove(header.transferId) }
+                    cache.invalidate(artifact)
                     return ArtifactProtocol.status(header, Status.TRANSIENT_FAILURE)
                 }
                 onProgress(FirmwareTransfer(artifact.size, request.offset + request.count))

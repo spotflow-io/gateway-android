@@ -290,6 +290,76 @@ class ArtifactServerTest {
         assertEquals(0, lastResponse().status)
     }
 
+    @Test
+    fun `an artifact deleted by a gateway replacing this one is downloaded again`() = runTest {
+        setUp()
+        val server = server(cache())
+        server.handle(this, open(transfer = 5, request = 1)); runCurrent()
+        assertEquals(0, lastResponse().status)
+
+        // A restart: the new gateway's cache deletes the directory of this one, which still has a session.
+        val replacing = cache()
+        server(replacing).handle(this, open(transfer = 1, request = 1)); runCurrent()
+        val replacingFiles = artifactFiles()
+        server.handle(this, read(transfer = 5, request = 2, offset = 0, count = 100)); runCurrent()
+        assertEquals(Status.TRANSIENT_FAILURE.code, lastResponse().status)
+
+        // The device reopens.
+        server.handle(this, open(transfer = 6, request = 1)); runCurrent()
+        assertEquals(0, lastResponse().status)
+        assertEquals(listOf("a", "a", "a"), downloader.calls)
+        server.handle(this, read(transfer = 6, request = 2, offset = 100, count = 50)); runCurrent()
+        with(lastResponse()) {
+            assertEquals(0, status)
+            assertArrayEquals(firmware.copyOfRange(100, 150), rest.copyOfRange(4, rest.size))
+        }
+        assertTrue("the replacing gateway's artifact survives", replacingFiles.single().exists())
+    }
+
+    @Test
+    fun `an artifact that can no longer be read whole is downloaded again`() = runTest {
+        setUp()
+        val server = server(cache())
+        server.handle(this, open(transfer = 5, request = 1)); runCurrent()
+        artifactFiles().single().writeBytes(firmware.copyOf(10))
+        server.handle(this, read(transfer = 5, request = 2, offset = 0, count = 100)); runCurrent()
+        assertEquals(Status.TRANSIENT_FAILURE.code, lastResponse().status)
+
+        // The device reopens, and gets it downloaded again rather than the damaged file.
+        server.handle(this, open(transfer = 6, request = 1)); runCurrent()
+        assertEquals(0, lastResponse().status)
+        assertEquals(listOf("a", "a"), downloader.calls)
+        server.handle(this, read(transfer = 6, request = 2, offset = firmware.size - 50, count = 50)); runCurrent()
+        with(lastResponse()) {
+            assertEquals(0, status)
+            assertArrayEquals(firmware.copyOfRange(firmware.size - 50, firmware.size), rest.copyOfRange(4, rest.size))
+        }
+    }
+
+    @Test
+    fun `an artifact whose file is gone is downloaded again, and invalidating an old one keeps the new one`() = runTest {
+        setUp()
+        val cache = cache()
+        val first = cache.open("a", "s")
+        first.file.delete()
+
+        val second = cache.open("a", "s")
+        assertEquals(2, downloader.calls.size)
+        assertTrue(second.file != first.file)
+        assertArrayEquals(firmware, second.file.readBytes())
+
+        // A transfer still on the first one fails to read it: the second one stays.
+        cache.invalidate(first); runCurrent()
+        assertEquals(second.file, cache.open("a", "s").file)
+        assertEquals(2, downloader.calls.size)
+        assertTrue(second.file.exists())
+
+        cache.invalidate(second); runCurrent()
+        assertFalse(second.file.exists())
+        assertEquals(firmware.size.toLong(), cache.open("a", "s").size)
+        assertEquals(3, downloader.calls.size)
+    }
+
     /** The artifact files of every run, wherever they are kept under [dir]. */
     private fun artifactFiles(): List<File> = dir.walk().filter { it.isFile }.toList()
 }

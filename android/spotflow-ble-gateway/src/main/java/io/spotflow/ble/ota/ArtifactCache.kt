@@ -10,6 +10,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -26,7 +29,10 @@ import kotlin.concurrent.thread
  * - a download runs in the gateway's [scope], not in the request that started it, so it carries on when the
  *   device times out or disconnects, and a later OPEN finds it done (or joins it);
  * - several devices updating to the same artifact share one download;
- * - a failed download is not remembered: the next OPEN tries again.
+ * - a failed download is not remembered: the next OPEN tries again;
+ * - nor is an artifact whose file was deleted behind the cache's back (Android clears the cache directory
+ *   when storage runs low, and a gateway that replaces this one deletes its directory): the next OPEN
+ *   downloads it again, as does the one after a READ that could not read it (see [invalidate]).
  *
  * At most [maxEntries] artifacts are kept; the least recently opened go first. Artifacts are not kept across
  * gateway runs: each cache keeps its files in a directory of its own under the shared [root], which it
@@ -49,7 +55,10 @@ internal class ArtifactCache(
 ) {
     /** A downloaded artifact. */
     class Artifact(val file: File, val size: Long) {
-        /** Reads [count] bytes at [offset]; throws [IOException] if the file is gone (evicted). */
+        /**
+         * Reads [count] bytes at [offset]; throws [IOException] if the file is gone (evicted, or deleted
+         * behind the cache's back).
+         */
         fun read(offset: Long, count: Int): ByteArray = RandomAccessFile(file, "r").use { raf ->
             ByteArray(count).also {
                 raf.seek(offset)
@@ -67,6 +76,9 @@ internal class ArtifactCache(
 
     // A failed download fails its Deferred only, never the scope it runs in.
     private val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+
+    /** The scope's dispatcher, for disk I/O on behalf of a caller, in the caller's job. */
+    private val io = scope.coroutineContext.minusKey(Job)
     private val lock = Any()
     private val entries = LinkedHashMap<String, Entry>()
     private var clock = 0L
@@ -75,7 +87,6 @@ internal class ArtifactCache(
     /** Deletes what earlier runs left in [root]; every download waits for it, on first use. */
     private val prepared = scope.async(start = CoroutineStart.LAZY) {
         root.listFiles()?.forEach { if (it != dir) it.deleteRecursively() }
-        dir.mkdirs()
     }
 
     /**
@@ -83,6 +94,28 @@ internal class ArtifactCache(
      * [ArtifactDownloadException] with the status for the device.
      */
     suspend fun open(url: String, secret: String): Artifact {
+        val artifact = openEntry(url, secret)
+        // Deleted behind the cache's back: downloaded again rather than handed out to fail every READ.
+        if (withContext(io) { artifact.file.exists() }) return artifact
+        Slog.w(TAG, "OTA artifact file gone, downloading it again")
+        invalidate(artifact)
+        return openEntry(url, secret)
+    }
+
+    /**
+     * Forgets [artifact] and deletes its file, so that the next [open] downloads it again: for an artifact
+     * that can no longer be read whole, its file deleted or damaged behind the cache's back. Does nothing if
+     * the artifact is no longer here (evicted, or replaced already by a newer download, which stays).
+     */
+    fun invalidate(artifact: Artifact) {
+        val removed = synchronized(lock) {
+            val match = entries.entries.firstOrNull { it.value.download.getCompletedOrNull()?.file == artifact.file }
+            match?.let { entries.remove(it.key) } != null
+        }
+        if (removed) scope.launch { artifact.file.delete() }
+    }
+
+    private suspend fun openEntry(url: String, secret: String): Artifact {
         val key = keyOf(url, secret)
         val entry = synchronized(lock) {
             val existing = entries[key]?.takeUnless { it.download.isFailed() }
@@ -116,6 +149,9 @@ internal class ArtifactCache(
         val name = "artifact-${nextFile++}"
         return scope.async {
             prepared.await()
+            ensureActive() // cleared: the directory is being deleted
+            // Every time: the directory may have been deleted since, with the files in it.
+            dir.mkdirs()
             val file = File(dir, name)
             val started = System.currentTimeMillis()
             try {

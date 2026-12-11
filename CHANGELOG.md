@@ -3,8 +3,8 @@
 ## Unreleased
 
 The repository is now `spotflow-io/mobile-gateway` (formerly `gateway-android`), with the gateway for
-Android in `android/`, for iOS in `ios/`, and for React Native in `react-native/`. The Android library is
-unchanged.
+Android in `android/`, for iOS in `ios/`, and for React Native in `react-native/`. The Android library's
+API is unchanged; two fixes from the iOS port are below.
 
 ### Added
 
@@ -28,6 +28,13 @@ unchanged.
   and `DeviceReport.address` are now `peripheralId`, and `E_INVALID_ADDRESS` is now
   `E_INVALID_PERIPHERAL_ID`. A driver that implements `BleLink` renames the property. On iOS, as on
   Android, the ID must be upper case. The native libraries are unchanged.
+
+### Fixed
+
+- Android: an OTA artifact whose file was deleted while the gateway kept it (Android cleared the app's
+  cache, or a restarted gateway deleted the files of the one it replaced while that one still served a
+  device) is downloaded again. Before, every read of it failed until the gateway restarted, so the device
+  never finished its update.
 
 ## 0.4.3
 
