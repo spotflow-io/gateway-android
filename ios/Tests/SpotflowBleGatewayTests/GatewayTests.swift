@@ -369,12 +369,15 @@ import Testing
         let uplink = platform.uplink("device-1")
         try await eventually("subscribed to OTA commands") { uplink.otaSubscribeCount == 1 }
 
-        // A command is written with NEEDS_ACK and delivered once the device acknowledges it.
+        // A command is written with NEEDS_ACK, and acknowledged to the uplink once the device acknowledges it.
         uplink.sendOtaCommand(Data([0xC0, 0x01]))
         try await eventually("the command is written") { !link.writes.isEmpty }
         let command = link.writes[0][0]
         #expect(command[0] == MessageType.otaC2D.rawValue)
+        await settle()
+        #expect(uplink.otaCommandAcknowledgements == 0)
         link.notify(Data([MessageType.ack.rawValue, MessageType.otaC2D.rawValue, command[2]]))
+        try await eventually("the command is acknowledged") { uplink.otaCommandAcknowledgements == 1 }
 
         // The device opens the artifact and reads a block.
         let url = Array("https://example.com/fw.bin".utf8)

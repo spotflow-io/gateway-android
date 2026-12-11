@@ -150,6 +150,7 @@ final class FakeUplink: Uplink, @unchecked Sendable {
     private var sent: [(topic: String, payload: Data)] = []
     private var otaSubscribedFlag = false
     private var otaSubscriptions = 0
+    private var otaAcks = 0
     private var handlers: (desired: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)?,
                            ota: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)?,
                            lost: (@Sendable () -> Void)?) = (nil, nil, nil)
@@ -164,6 +165,8 @@ final class FakeUplink: Uplink, @unchecked Sendable {
     var connects: Int { locked { connectCount } }
     var published: [(topic: String, payload: Data)] { locked { sent } }
     var otaSubscribeCount: Int { locked { otaSubscriptions } }
+    /// How many OTA commands the gateway acknowledged to the broker.
+    var otaCommandAcknowledgements: Int { locked { otaAcks } }
 
     var desiredConfigurationHandler: (@Sendable (Data, @escaping @Sendable () -> Void) -> Void)? {
         get { locked { handlers.desired } }
@@ -217,9 +220,13 @@ final class FakeUplink: Uplink, @unchecked Sendable {
         locked { handlers.desired }?(payload) {}
     }
 
-    /// The cloud sends an OTA command.
+    /// The cloud sends an OTA command; its acknowledgement is counted in `otaCommandAcknowledgements`.
     func sendOtaCommand(_ payload: Data) {
-        locked { handlers.ota }?(payload) {}
+        locked { handlers.ota }?(payload) { self.acknowledgeOtaCommand() }
+    }
+
+    private func acknowledgeOtaCommand() {
+        locked { otaAcks += 1 }
     }
 
     func subscribeOta() async throws {
