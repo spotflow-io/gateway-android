@@ -11,7 +11,8 @@ let package = Package(
         .library(name: "SpotflowBleGateway", targets: ["SpotflowBleGateway"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/emqx/CocoaMQTT.git", from: "2.4.2"),
+        // 2.4.x only: the React Native pod requires `~> 2.4.2`, so both build against the same versions.
+        .package(url: "https://github.com/emqx/CocoaMQTT.git", .upToNextMinor(from: "2.4.2")),
         .package(url: "https://github.com/pointfreeco/swift-concurrency-extras.git", from: "1.3.0"),
     ],
     targets: [

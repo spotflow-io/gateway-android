@@ -10,10 +10,17 @@ const repoDir = join(reactNativeDir, '..');
 const sources = join(repoDir, 'ios', 'Sources', 'SpotflowBleGateway');
 const target = join(reactNativeDir, 'packages', 'ble-gateway', 'ios', 'gateway');
 
-// The pod and the Swift package must agree on the MQTT client: the podspec can't follow the package.
+// The pod and the Swift package must allow the same MQTT client versions: the podspec can't follow the
+// package. Both take the minimum's patch releases only (`~> x.y.z`, `.upToNextMinor(from: "x.y.z")`).
 const manifest = readFileSync(join(repoDir, 'Package.swift'), 'utf8');
-if (!/CocoaMQTT\.git", from: "2\.4\.\d+"/.test(manifest)) {
-  throw new Error('The Swift package no longer depends on CocoaMQTT 2.4: update the podspec');
+const podspec = readFileSync(join(reactNativeDir, 'packages', 'ble-gateway', 'SpotflowReactNativeBleGateway.podspec'), 'utf8');
+const packageMinimum = /CocoaMQTT\.git", \.upToNextMinor\(from: "(\d+\.\d+\.\d+)"\)/.exec(manifest)?.[1];
+const podMinimum = /s\.dependency 'CocoaMQTT', '~> (\d+\.\d+\.\d+)'/.exec(podspec)?.[1];
+if (packageMinimum === undefined || packageMinimum !== podMinimum) {
+  throw new Error(
+    `CocoaMQTT: the Swift package requires ${packageMinimum ?? 'an unrecognized range'} and the podspec ` +
+      `${podMinimum ?? 'an unrecognized range'}: make them the same patch range`,
+  );
 }
 
 rmSync(target, { recursive: true, force: true });
