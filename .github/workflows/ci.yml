@@ -111,6 +111,7 @@ jobs:
             -scheme SpotflowBleGateway \
             -destination "platform=iOS Simulator,name=$(xcrun simctl list devices available iPhone -j | ruby -rjson -e 'puts JSON.parse(STDIN.read)["devices"].values.flatten.map { |d| d["name"] }.grep(/^iPhone/).first')" \
             -skipPackagePluginValidation \
+            -resultBundlePath "$RUNNER_TEMP/ios-simulator-tests.xcresult" \
             > "$log" 2>&1 || status=$?
           tail -n 60 "$log"
           if [ "$status" -ne 0 ]; then
@@ -119,6 +120,17 @@ jobs:
             echo "::endgroup::"
           fi
           exit "$status"
+
+      # Every test's start, end and duration, between the system log lines, and the result bundle.
+      - name: Upload the iOS Simulator test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-tests
+          path: |
+            ${{ runner.temp }}/ios-simulator-tests.log
+            ${{ runner.temp }}/ios-simulator-tests.xcresult
+          retention-days: 7
 
       # Earlier v* tags released the Android library only: compare with the last one that has the package.
       - name: Check the public API against the last release
